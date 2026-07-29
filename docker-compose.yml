@@ -1,0 +1,115 @@
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.10.5
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__FERNET_KEY: ''
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__API__AUTH_BACKENDS: 'airflow.api.auth.backend.basic_auth'
+    # First webserver boot has to create ~150 permission rows (see your own
+    # logs — "Created Permission View" repeated many times). Gunicorn's
+    # default 120s master-timeout can run out mid-sync on a loaded machine,
+    # which kills the whole webserver before it ever gets to serve a page.
+    # 300s gives that one-time setup enough room; harmless after the first
+    # successful boot, since the sync becomes near-instant from then on.
+    AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT: '300'
+    AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT: '300'
+    # Credentials for OUR data DB, injected so DAGs/tasks can reach it.
+    # Real values come from .env — see .env.example.
+    SWITCHYARD_DB_HOST: switchyard-db
+    SWITCHYARD_DB_PORT: 5432
+    SWITCHYARD_DB_NAME: ${SWITCHYARD_DB_NAME:-switchyard}
+    SWITCHYARD_DB_USER: ${SWITCHYARD_DB_USER:-switchyard}
+    SWITCHYARD_DB_PASSWORD: ${SWITCHYARD_DB_PASSWORD:-switchyard}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./migrations:/opt/airflow/migrations
+    - ./scripts:/opt/airflow/scripts
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    airflow-db:
+      condition: service_healthy
+
+services:
+  # --- Airflow's OWN metadata database. Airflow reads/writes this itself
+  # constantly (DAG run state, task instance history, connections, etc).
+  # It must be a different database from our project data — see the note
+  # in the migration for `why` this separation matters.
+  airflow-db:
+    image: postgres:16
+    container_name: airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+    restart: always
+
+  # --- OUR project's data database. Holds raw_landing, curated, rejected,
+  # decision_ledger, review_queue — the actual Switchyard tables.
+  switchyard-db:
+    image: postgres:16
+    container_name: switchyard-db
+    environment:
+      POSTGRES_USER: ${SWITCHYARD_DB_USER:-switchyard}
+      POSTGRES_PASSWORD: ${SWITCHYARD_DB_PASSWORD:-switchyard}
+      POSTGRES_DB: ${SWITCHYARD_DB_NAME:-switchyard}
+    ports:
+      - "5433:5432"   # host 5433 -> avoids clashing with any local postgres on 5432
+    volumes:
+      - switchyard-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "switchyard"]
+      interval: 5s
+      retries: 5
+    restart: always
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username admin --password admin \
+          --firstname Architect --lastname Switchyard \
+          --role Admin --email admin@example.com || true
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: airflow-webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: airflow-scheduler
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  airflow-db-data:
+  switchyard-db-data:
+  airflow-logs:
