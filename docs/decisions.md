@@ -336,3 +336,14 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Decision:** `rules.yaml` version 2 adds one hand-written rule, `temperature_c_impossible_cold`: `reject_when` with `below: -100` on `temperature_c`. Values around −140…−148 °C (seen on real data in SY-05) become `rejected`: known garbage, never sent to the AI and never replayed. The humidity 118.99 / −6 families and sensor 72226's pressure stay `pending` for the AI loop (Checkpoint C).
 **Why:** Proves replay on real data (Checkpoint B): a merged rules change is applied to the waiting values by the next run. −100 °C sits well below the lowest air temperature ever recorded (−89.2 °C, Vostok, 1983) and well above the error family.
 **Alternatives:** Leave the family for the AI; reject at −90 °C; per-sensor rules (next steps).
+
+## D53 · Issues and profiles
+**Status:** Accepted · 2026-12-03 · **Type:** Custom (supports D34, D36)
+**Decision:**
+- An issue groups `pending` quarantine values (never `rejected`) by source + metric + failed rule + sensor type. `failed_rule` is the value's `failed_rules` joined with `+`; an empty array uses its reason code (`not_a_number`, `missing_key`). Every pending value belongs to exactly one issue. The sensor type comes from the reading's own bronze payload through the contract path; a missing type is stored as `unknown`.
+- The profile holds: count, sensors, pulls, the top 10 raw values (ties by text), min / median / max, the share that would pass after ÷10, ÷100, ×10 and ×100 (judged by the gate's own `evaluate` under the current rules), first and last seen, and the gate run, snapshot bronze id and rules version it was built from. Numbers are exact text, never floats. No sensor IDs or coordinates.
+- `first_seen_at` / `last_seen_at` are reading times.
+- A new group opens as `open`. A pending count of 0 makes an issue `resolved`, whatever its status. New pending values reopen a `resolved` issue. `waiting` and `dismissed` are set by the AI loop and the review app. Rows are never deleted.
+- `python -m switchyard.issues` (`make issues`) refreshes all issues from quarantine in one transaction; one run at a time through an advisory lock.
+**Why:** Issue counts add up to the pending total, so they can be checked against a plain `GROUP BY`. Real data needs ×100: sensor 72226 sends hPa, which the contract's ×0.01 turns into about 10.37 hPa. Reading times survive a rebuild.
+**Alternatives:** One issue per failed rule (values counted twice); ÷10 and ÷100 only (D34 as first written); quarantine times for first and last seen.
