@@ -330,3 +330,9 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 - Marking proposals `deployed` (D35) is built in SY-16.
 **Why:** One run, one lock, one transaction: replay can't half-apply, and silver stays a function of bronze, rules and code.
 **Alternatives:** A separate replay command and DAG task; an SQL truncate followed by a normal run (a failure in between leaves silver empty); marking `deployed` in SY-10.
+
+## D52 · Rules v2: reject impossible cold
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** `rules.yaml` version 2 adds one hand-written rule, `temperature_c_impossible_cold`: `reject_when` with `below: -100` on `temperature_c`. Values around −140…−148 °C (seen on real data in SY-05) become `rejected`: known garbage, never sent to the AI and never replayed. The humidity 118.99 / −6 families and sensor 72226's pressure stay `pending` for the AI loop (Checkpoint C).
+**Why:** Proves replay on real data (Checkpoint B): a merged rules change is applied to the waiting values by the next run. −100 °C sits well below the lowest air temperature ever recorded (−89.2 °C, Vostok, 1983) and well above the error family.
+**Alternatives:** Leave the family for the AI; reject at −90 °C; per-sensor rules (next steps).

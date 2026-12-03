@@ -1,7 +1,7 @@
 # Switchyard rules (D11). Changed only through a pull request, one approved proposal per PR.
 # version only goes up; a revert is a new version. Values are in silver units (after the
 # contract's scale), so pressure is in hPa here.
-version: 1
+version: 2
 
 rules:
   # v1 starting rules (D46): physical plausibility only, so real issues reach the AI loop.
@@ -24,4 +24,12 @@ rules:
     source: sensor_community
     metric: pressure_hpa
     params: {min: 870, max: 1085}
+    severity: error
+
+    # v2 (D52): known garbage, rejected so it never waits for the AI.
+  - name: temperature_c_impossible_cold
+    type: reject_when
+    source: sensor_community
+    metric: temperature_c
+    params: {below: -100}
     severity: error
