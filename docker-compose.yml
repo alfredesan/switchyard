@@ -54,6 +54,7 @@ x-airflow-common:
     - ./scripts:/opt/airflow/scripts
     - ./migrations:/opt/airflow/migrations
     - ./rules:/opt/airflow/rules
+    - ./config:/opt/airflow/config
     - ./contracts:/opt/airflow/contracts
     - ./dbt:/opt/airflow/dbt
     - ./data:/opt/airflow/data
