@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +105,58 @@ def split(
                 )
             )
     return items
+
+
+def rounded_coordinate(raw: Any, limit: int) -> Decimal | None:
+    """A coordinate rounded to 2 decimals (about 1 km, D40), or None if unusable."""
+    if raw is None:
+        return None
+    number = to_number(str(raw))
+    if number is None or not -limit <= number <= limit:
+        return None
+    return number.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def sensor_rows(rows: list[tuple], contract: Contract) -> list[dict]:
+    """One silver.sensors row per outdoor sensor. Type and place from its newest reading."""
+    indoor_value = str(contract.indoor_filter.exclude_value)
+    sensors: dict[str, dict] = {}
+    newest: dict[str, tuple] = {}
+    for bronze_id, _batch_id, payload in rows:
+        if str(lookup(payload, contract.sensor.indoor)) == indoor_value:
+            continue
+        sensor_id = lookup(payload, contract.sensor.id)
+        reading_ts = parse_ts(
+            lookup(payload, contract.records.timestamp.field), contract
+        )
+        if sensor_id is None or reading_ts is None:
+            continue
+        sensor_id = str(sensor_id)
+        row = sensors.get(sensor_id)
+        if row is None:
+            row = sensors[sensor_id] = {
+                "source": contract.source,
+                "sensor_id": sensor_id,
+                "first_seen_at": reading_ts,
+                "last_seen_at": reading_ts,
+            }
+        row["first_seen_at"] = min(row["first_seen_at"], reading_ts)
+        row["last_seen_at"] = max(row["last_seen_at"], reading_ts)
+
+        # newest reading wins; ties go to the highest bronze id
+        rank = (reading_ts, bronze_id)
+        if sensor_id in newest and newest[sensor_id] > rank:
+            continue
+        newest[sensor_id] = rank
+        sensor_type = lookup(payload, contract.sensor.type)
+        row["sensor_type"] = None if sensor_type is None else str(sensor_type)
+        row["lat_rounded"] = rounded_coordinate(
+            lookup(payload, contract.sensor.latitude), 90
+        )
+        row["lon_rounded"] = rounded_coordinate(
+            lookup(payload, contract.sensor.longitude), 180
+        )
+    return list(sensors.values())
 
 
 
@@ -256,6 +308,24 @@ WHERE source = %s AND id > %s AND id <= %s
 ORDER BY id
 """
 
+
+UPSERT_SENSORS = """
+INSERT INTO silver.sensors
+    (source, sensor_id, sensor_type, lat_rounded, lon_rounded,
+     first_seen_at, last_seen_at)
+VALUES
+    (%(source)s, %(sensor_id)s, %(sensor_type)s, %(lat_rounded)s, %(lon_rounded)s,
+     %(first_seen_at)s, %(last_seen_at)s)
+ON CONFLICT (source, sensor_id) DO UPDATE SET
+    sensor_type   = CASE WHEN EXCLUDED.last_seen_at >= silver.sensors.last_seen_at
+                         THEN EXCLUDED.sensor_type ELSE silver.sensors.sensor_type END,
+    lat_rounded   = CASE WHEN EXCLUDED.last_seen_at >= silver.sensors.last_seen_at
+                         THEN EXCLUDED.lat_rounded ELSE silver.sensors.lat_rounded END,
+    lon_rounded   = CASE WHEN EXCLUDED.last_seen_at >= silver.sensors.last_seen_at
+                         THEN EXCLUDED.lon_rounded ELSE silver.sensors.lon_rounded END,
+    first_seen_at = LEAST(silver.sensors.first_seen_at, EXCLUDED.first_seen_at),
+    last_seen_at  = GREATEST(silver.sensors.last_seen_at, EXCLUDED.last_seen_at)
+"""
 
 UPSERT_CLEAN = """
 INSERT INTO silver.clean_values
@@ -426,11 +496,15 @@ def _run(conn: psycopg.Connection, contract: Contract, ruleset: RuleSet) -> Gate
 
         counts: Counter = Counter()
         new_types: Counter = Counter()
+        sensors = sensor_rows(rows, contract)
+        counts["sensors_seen"] = len(sensors)
         items = latest_per_key(split(rows, contract, counts, new_types), counts)
         clean_rows, quarantine_rows = _route_all(items, contract, ruleset, counts)
 
         with conn.transaction():
             with conn.cursor() as cur:
+                if sensors:
+                    cur.executemany(UPSERT_SENSORS, sensors)
                 if clean_rows:
                     cur.executemany(UPSERT_CLEAN, clean_rows)
                 if quarantine_rows:

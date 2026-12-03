@@ -306,3 +306,16 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 - Indoor readings and ignored value types are skipped after bronze. A new value type is logged as an alert with its count and stays in bronze only.
 **Why:** Quarantine holds only problems a rule can fix, numbers stay exact, and silver stays a function of bronze, rules and code.
 **Alternatives:** Quarantine every null; plain `Decimal()` parsing; a "running" row as the lock; a git SHA passed in through an environment variable.
+
+## D50 · Remaining rule types and `silver.sensors`
+**Status:** Accepted · 2026-12-03 · **Type:** Custom (supports D12)
+**Decision:**
+- Each rule type registers the severities it allows. `range`: `error` or `warn`. `reject_when`, `placeholder_to_null`, `linear_transform` and `not_null`: `error` only. Loading `rules.yaml` fails otherwise.
+- `reject_when` (reject): `below`, `above` and `equals` (a list), any mix, at least one. A value below `below` or above `above` (both strict), or equal to a listed value, is rejected: quarantine status `rejected`, never replayed.
+- `placeholder_to_null` (numeric repair): `values` (a non-empty list). A listed value becomes null.
+- `linear_transform` (numeric repair): value × `multiply` + `add` (defaults 1 and 0), optional `round_to` (half away from zero, like Postgres `round()`), optional `when_below` / `when_above` (strict) so only values inside the band change. A transform that changes nothing fails validation. A value too large to round (beyond Decimal's 28-digit precision) is left unchanged, so one absurd value can't fail a gate run.
+- `not_null` (check): no params. A null fails with reason `not_null`.
+- Params are in silver units (after the contract's scale). Decimal maths only.
+- The gate upserts `silver.sensors` in its write transaction from every outdoor reading it reads: sensor type and coordinates rounded to 2 decimals from the newest reading (a missing, non-numeric or out-of-range coordinate becomes null); `first_seen_at` / `last_seen_at` are the earliest and latest reading times. Raw coordinates are never logged.
+**Why:** A rule that loads but does nothing is worse than one that fails to load. The band lets one rule fix a unit mix-up from some sensors (sensor 72226 sends hPa) without touching clean values, so the trial can show "clean changed 0". Reading times keep silver a function of bronze, rules and code, so a rebuild gives the same rows.
+**Alternatives:** Severity documented, not checked; transforms on the whole metric only; a per-sensor rule scope (a design change, next steps); `now()` for the seen times.
