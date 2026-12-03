@@ -4,7 +4,8 @@ model: claude-haiku-5-5
 price_per_mtok:
   input: "0.10"
   output: "0.50"
-max_output_tokens: 2000
+# Thinking tokens count toward this limit (Haiku 5.5 thinks by default, D55).
+max_output_tokens: 8000
 timeout_seconds: 60
 first_call:
   min_values: 5
