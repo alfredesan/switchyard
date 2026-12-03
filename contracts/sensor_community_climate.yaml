@@ -1,0 +1,70 @@
+# Consumer-side contract (D10) for Sensor.Community climate sensors in the Netherlands (D27).
+# The source never agreed to this contract. Facts below were measured on real pulls on 3 Dec 2026.
+
+name: sensor_community_climate
+source: sensor_community
+
+request:
+  # v1 filter endpoint: every measurement as sent. Filters go in the path, combined in one request.
+  endpoint: https://data.sensor.community/airrohr/v1/filter/
+  filters:
+    country: [NL]
+    type: [BME280, BMP280, BMP180, DHT22, HTU21D, SHT30, SHT31, SHT35, SHT85, DS18B20]
+  user_agent: "switchyard/4.1 (+https://github.com/alfredesan/switchyard)"
+  timeout_seconds: 60
+
+records:
+  # Measured 3 Dec 2026: the response is a top-level JSON list of readings.
+  path: null
+  # Measured 3 Dec 2026: each reading carries its own id.
+  source_record_id: id
+  business_key: [sensor.id, timestamp]
+  timestamp:
+    field: timestamp
+    # Measured 3 Dec 2026: no timezone marker in the data; the values are UTC.
+    format: "%Y-%m-%d %H:%M:%S"
+    timezone: UTC
+
+# Measured 3 Dec 2026: field locations inside each reading.
+sensor:
+  id: sensor.id
+  type: sensor.sensor_type.name
+  latitude: location.latitude
+  longitude: location.longitude
+  indoor: location.indoor
+
+# Measured 3 Dec 2026: values are a list of {value_type, value} objects.
+values:
+  path: sensordatavalues
+  name_field: value_type
+  value_field: value
+
+metrics:
+  temperature:
+    name: temperature_c
+    unit: degC
+  humidity:
+    name: humidity_pct
+    unit: pct
+  # Measured 3 Dec 2026: pressure arrives in Pa.
+  pressure:
+    name: pressure_hpa
+    unit: hPa
+    source_unit: Pa
+    scale: "0.01"
+
+# Measured 3 Dec 2026: known value types that are not mapped. They must not raise a new-field alert.
+ignored_value_types: [pressure_at_sealevel, co2_ppm]
+
+# Measured 3 Dec 2026: spellings of a missing value.
+null_spellings: ["", "null", "None", "nan", "NaN"]
+
+# Measured 3 Dec 2026: overlapping pulls are byte-identical, so nothing is excluded from the hash.
+hash_exclude_fields: []
+
+# Measured 3 Dec 2026: value order within a reading is stable, so no list is sorted before hashing.
+sort_lists_before_hash: []
+
+# Indoor sensors are excluded (D27, D40). Applied to sensor.indoor after bronze, never in the extractor.
+indoor_filter:
+  exclude_value: 1

@@ -177,7 +177,7 @@ The v1 prototype's decisions (July 2026, D1–D14) are archived read-only in `do
 **Status:** Accepted · 2026-12-03 · **Type:** Standard
 **Decision:** Sensor.Community, v1 filter endpoint (every measurement as sent), Netherlands, climate sensors (temperature, humidity, pressure), pulled every 4 minutes. Indoor sensors are excluded.
 **Why:** Thousands of DIY sensors that nobody cleans: a real, messy, changing source. The v2 files are averaged per sensor and hide the glitches the product exists to catch.
-**To fill in after SY-05:** readings per pull, sensors, sensor types, share failing the draft rules, top 3 reasons.
+**Measured in SY-05 (3 Dec 2026, 3 pulls 4 min apart, 13:28–13:36 UTC):** about 2,370–2,400 readings and 1,110 sensors per pull (1,119 in total); 9 sensor types (BME280, DHT22, SHT31, HTU21D, SHT35, BMP280, DS18B20, SHT30, BMP180); 4.66 % of outdoor values (682 / 14,632) fail the spike's draft ranges. Top 3 reasons: pressure out of range (317, e.g. 597–709 hPa from stuck sensors), temperature out of range (276, around −140 to −148 °C), humidity out of range (89: 118.99, NaN, −6).
 
 ## D28 · Landing and idempotency
 **Status:** Accepted · 2026-12-03 · **Type:** Standard
