@@ -261,3 +261,9 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Decision:** The image builds from `apache/airflow:3.3.0-python3.12`, not the plain `3.3.0` tag (which ships Python 3.13).
 **Why:** The pins and the Airflow constraints file were checked for Python 3.12, and local tests run on WSL's Python 3.12, so containers and tests use the same Python.
 **Alternatives:** Python 3.13 with the 3.13 constraints file (pins not re-checked).
+
+## D44 · Password for the `switchyard_bi` role
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Migration `012` creates `switchyard_bi` (login, no password) and its read-only grants on `gold`, including default privileges for future gold tables. `make bi-password` sets the password from `SWITCHYARD_BI_PASSWORD` in `.env`, passed to psql through an environment variable and quoted by psql, never on a command line. No password in any committed file.
+**Why:** Grants stay versioned and reviewed with the schema; the secret stays in `.env` (D21).
+**Alternatives:** Role created outside migrations by a script; roles and passwords managed by infrastructure-as-code with a secrets manager (company practice).

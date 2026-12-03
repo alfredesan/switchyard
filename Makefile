@@ -1,4 +1,4 @@
-.PHONY: up down migrate test lint psql rebuild-silver
+.PHONY: up down migrate test lint psql rebuild-silver bi-password
 
 up:
 	docker compose up -d --build
@@ -20,3 +20,11 @@ psql:
 
 rebuild-silver:
 	@echo "not built yet, SY-10"
+
+bi-password:
+	@pw="$$(grep -m1 '^SWITCHYARD_BI_PASSWORD=' .env | cut -d= -f2-)"; \
+	test -n "$$pw" || { echo "SWITCHYARD_BI_PASSWORD is empty in .env"; exit 1; }; \
+	printf '%s\n' '\getenv bi_pass SWITCHYARD_BI_PASSWORD' "ALTER ROLE switchyard_bi WITH PASSWORD :'bi_pass';" \
+	| SWITCHYARD_BI_PASSWORD="$$pw" docker compose exec -T -e SWITCHYARD_BI_PASSWORD switchyard-db \
+	  sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+	@echo "switchyard_bi password set"
