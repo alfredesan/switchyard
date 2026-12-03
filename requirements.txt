@@ -1,0 +1,10 @@
+# Runtime dependencies for the Airflow image (see Dockerfile).
+# Versions of packages that appear in the Airflow 3.3.0 constraints (Python 3.12) match those pins.
+# dbt-* lines are installed into a separate venv at /opt/dbt-venv.
+psycopg[binary]==3.3.9
+pyyaml==6.0.3
+requests==2.34.2
+pydantic==2.13.4
+anthropic==2.16.0
+dbt-core==1.12.8
+dbt-postgres==1.11.0

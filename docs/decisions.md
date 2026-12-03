@@ -249,3 +249,15 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 ## D41 · Metrics
 **Status:** Accepted · 2026-12-03 · **Type:** Standard
 **Decision:** Five headline numbers: quarantine backlog over time with rule deployments marked; values handled by learned rules per day; Claude calls vs calls avoided, and calls per 1,000 failing values; median time from issue to deployed rule; proposal acceptance rate next to the trial pass rate. Gold models: `gold.data_health_daily`, `gold.learning_loop_daily` (AI use included), and `gold.climate_hourly` (stretch). dbt source freshness on bronze. Definitions live in dbt docs and `docs/metrics.md`. The data DAG keeps running after the build to collect real history.
+
+## D42 · Migration bookkeeping table
+**Status:** Accepted · 2026-12-03 · **Type:** Custom (supports D9)
+**Decision:** The migration runner records applied files in `ops.schema_migrations` (filename, sha256, applied_at), and stops with an error if an applied file's sha256 has changed.
+**Why:** `ops` holds run logs, so the record belongs there. The checksum enforces D9's "an applied migration is never edited" instead of relying on discipline.
+**Alternatives:** `public.schema_migrations` (v1 style); Flyway or Alembic, which keep the same kind of table.
+
+## D43 · Airflow image Python version
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** The image builds from `apache/airflow:3.3.0-python3.12`, not the plain `3.3.0` tag (which ships Python 3.13).
+**Why:** The pins and the Airflow constraints file were checked for Python 3.12, and local tests run on WSL's Python 3.12, so containers and tests use the same Python.
+**Alternatives:** Python 3.13 with the 3.13 constraints file (pins not re-checked).
