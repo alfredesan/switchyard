@@ -1,0 +1,251 @@
+# Switchyard v4.1 · Decision log
+
+Owner: Alfred Ayomide Esan · Started: 2 December 2026 · Revised: 3 December 2026 (design session)
+
+**Status:** Proposed · Accepted · Superseded. Once this log is committed, a reversal never edits an old entry; it adds a new one that supersedes it. Before the first commit, entries were edited in place.
+**Type:** *Standard* = common company practice. *Custom* = my own choice for this build; the company alternative is named.
+
+**v4.1** = the v4 design plus the changes from the design session on 2–3 December 2026. The AI no longer labels single values. It works per issue: it explains a group of failures and drafts a rule. Python proves the draft on history, I approve it, and the pipeline applies and replays it.
+
+The v1 prototype's decisions (July 2026, D1–D14) are archived read-only in `docs/history/v1-decisions.md`. They no longer bind this build.
+
+## v4.1 principles
+
+| # | Principle |
+|---|---|
+| 1 | The AI never changes data and never runs code. |
+| 2 | Rules check every value first. The AI only sees issues formed from quarantine. |
+| 3 | Raw data is never touched. Silver = f(bronze, `rules.yaml`, code version), so it can always be rebuilt. |
+| 4 | Every AI call and every human decision is logged. The decision log is append-only. |
+| 5 | Every AI answer is checked against a schema. A broken answer becomes `NEED_MORE_DATA`. |
+| 6 | Rules are config entries of registered types. New rule types enter only as reviewed code. |
+| 7 | Every proposed rule is tried on history before approval. A human approves, the merge applies, replay runs automatically. |
+| 8 | Data only changes through approved rules. |
+| 9 | The AI can never stop data from flowing. |
+
+---
+
+## D1 · Repository
+**Status:** Accepted · 2026-12-02 · **Type:** Standard
+**Decision:** Build in the existing public repo `alfredesan/switchyard`, on `main`.
+**Why:** One project, one link, one history. `main` held only an initial commit.
+**Alternatives:** A new repo; renaming the old repo.
+
+## D2 · Keeping the v1 prototype
+**Status:** Accepted · 2026-12-02 · **Type:** Standard
+**Decision:** v1 code lives on branch `archive/v1-prototype` and tag `v1-prototype`. PR #1 is closed as superseded. `main` holds only v4.1 code, plus the history: `docs/history/v1-decisions.md` (v1's D1–D14, read-only) and `docs/history/design-evolution.md` (v1 → v4.1, and why each step changed).
+**Why:** `main` stays clean, and the history stays one click away.
+
+## D3 · Decision log
+**Status:** Accepted · 2026-12-02 · **Type:** Standard (decision records)
+**Decision:** A fresh log starting at D1. v1's D1–D14 are kept read-only in `docs/history/`.
+
+## D4 · Workspace
+**Status:** Accepted · 2026-12-02 · **Type:** Standard
+**Decision:** WSL2 (Ubuntu 24.04) opened in Cursor through Remote WSL. Repo at `~/projects/switchyard`.
+
+## D5 · Where it runs
+**Status:** Accepted · 2026-12-02 · **Type:** Standard for this stage
+**Decision:** Local Docker Compose. Cloud deployment is a next step. Until then, nothing is described as deployed or in production.
+
+## D6 · Storage
+**Status:** Accepted · 2026-12-02 · **Type:** Standard (operational store)
+**Decision:** Postgres 16 in Docker for every layer, in its own container (`switchyard-db`), separate from Airflow's metadata database. The README shows how gold would map to a warehouse such as Snowflake.
+**Why:** The gate needs many small writes and lookups. Postgres is free, local and reproducible.
+
+## D7 · Layers and tables
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** A local landing folder plus four Postgres schemas.
+
+| Layer | Holds | Write pattern |
+|---|---|---|
+| Landing (`data/landing/`, git-ignored) | One file per pull, exactly as received | New file per pull, never overwritten |
+| `bronze.raw_records` | One row per reading, as delivered | Append, insert only if new |
+| `silver.clean_values`, `silver.sensors`, `silver.quarantine` | Validated values, sensor reference, failed values | Upsert |
+| `ops.ingest_runs`, `ops.gate_runs`, `ops.issues`, `ops.ai_calls`, `ops.rule_proposals`, `ops.decision_log` | Run logs, issues, AI calls, proposals, decisions | Append (decision log append-only) |
+| `gold.*` | Report tables | dbt full rebuild |
+
+**Why:** Clear trust levels; every table has one job.
+
+## D8 · Orchestration
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** Apache Airflow 3.3.0, LocalExecutor, custom image. Two DAGs:
+- `switchyard_data`, every 4 minutes: pull → gate (replay first if the rules version changed) → dbt build. `max_active_runs=1`, catch-up off.
+- `switchyard_triage`, every 15 minutes: refresh issues → AI triage. API errors are caught and logged; bugs in our own code fail the task.
+
+**Why:** The AI can never delay or stop the data path. One DAG with a fork would still couple them through `max_active_runs`.
+**Alternatives:** One DAG with a fork; triage triggered by an Airflow asset (next step).
+
+## D9 · Schema changes
+**Status:** Accepted · 2026-12-02 · **Type:** Custom
+**Decision:** Numbered plain-SQL migrations applied by a small runner that records which files ran. An applied migration is never edited.
+**Company alternative:** Flyway, Alembic or dbmate.
+
+## D10 · Sources and contracts
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard (consumer-side data contracts)
+**Decision:** Each source has one consumer-side contract file, `contracts/<source>.yaml`: endpoint, filters, User-Agent, record path, business key, field and metric mapping with units, null spellings, `hash_exclude_fields`, optional list-sort setting, indoor filter. One extractor per API style. First source: D27. Second source by config only: Sensor.Community dust sensors (stretch). Later: Luchtmeetnet, the Sensor.Community archive, CBS Open Data (check its API change first), RSS. OpenWeather is parked.
+**Why:** Adding a source means adding a file, not rewriting the pipeline. "Consumer-side" because the source never agreed to a contract.
+
+## D11 · Rules file
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard (configuration as code)
+**Decision:** `rules/rules.yaml` with a `version` that only goes up (a revert is a new version). Each entry: name, type, source, metric, params, severity, optional `proposal_id`. Rules change only through a pull request, one approved proposal per PR. CI validates the file. Replay is protected scope.
+
+## D12 · Rules engine and gate order
+**Status:** Accepted · revised 2026-12-03 · **Type:** Custom
+**Decision:** A Python engine with a decorator registry. Each rule type registers its params schema and its stage. The list of allowed types for the AI and the CI check are built from the registry. Gate order: split → contract → text repairs → cast → rejects → numeric repairs → checks → route. Rejects run before numeric repairs: never repair garbage.
+
+| Type | Stage | Scope |
+|---|---|---|
+| `reject_when` | Reject | Core |
+| `placeholder_to_null` | Numeric repair | Core |
+| `linear_transform` (Decimal maths, `round_to`) | Numeric repair | Core |
+| `not_null` | Check | Core |
+| `range` (severity error / warn) | Check | Core |
+| `clean_number` (listed suffixes and whitespace only) | Text repair | Stretch |
+| `allowed_values` | Check | Stretch |
+
+**Company alternative:** Great Expectations, Soda, dbt tests or Databricks DQX for the checks.
+**Why custom:** Switchyard routes each value with its reasons, re-checks the same values on replay, and tries draft rules on history.
+
+## D13 · AI model
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** Claude Haiku 5.5 (`claude-haiku-5-5`) through the Claude API as the default. Model ID and prices per job live in config. Sonnet 5.5 is compared on the first real issues by re-sending stored requests. The exact model ID is proven by one test call at the start of SY-08.
+
+## D14 · AI integration
+**Status:** Accepted · 2026-12-02 · **Type:** Standard (ports and adapters)
+**Decision:** The official Anthropic Python SDK plus Pydantic, behind one adapter module. Provider and model are config values. Requests use the API's structured output.
+**Alternatives:** LiteLLM, Pydantic AI, LangChain.
+
+## D15 · AI answer shape
+**Status:** Accepted · revised 2026-12-03 · **Type:** Custom
+**Decision:** One answer per issue: `problem_kind` (SCALE_ERROR, PLACEHOLDER, STUCK_SENSOR, SPIKE, UNPARSEABLE, UNIT_MISMATCH, OTHER), a short explanation, and up to 3 proposals. Each proposal has a verdict (`TRANSFORM_RULE`, `THRESHOLD_ADJUST` defaulting to a warn band, `REJECT_RULE`, `NEED_MORE_DATA`), test cases, a confidence (display only), and risks. `proposal_type` is either `tier1_config` (a structured rule; Python writes the YAML) or `tier2_new_primitive` (a Python function and pytest snippet, shown only, never run). A Pydantic discriminated union checks every answer; anything invalid becomes `NEED_MORE_DATA`.
+
+## D16 · Triggers and limits
+**Status:** Accepted · revised 2026-12-03 · **Type:** Custom (to be tuned)
+**Decision:** All values are config keys.
+- First call when an open issue has ≥ 5 values over ≥ 2 pulls, or on the manual "Ask Claude" button.
+- Before every call: skip if a proposal is open or waiting, if the issue was dismissed and nothing important changed, if the same question fingerprint was already answered, or if the daily budget is used up. Every skip is logged.
+- Re-ask (stretch): after `NEED_MORE_DATA` at 2× growth, after a dismissal at 3×, minimum count 10, a new pattern in the top 10 values, or a rules change. Core: manual button and rules change.
+- Budget: 50 calls and $0.50 per day in config, plus a spend limit on the Claude Console workspace.
+- Prompt cap: 15 examples, about 8,000 tokens.
+
+## D17 · Human review
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard (internal review app)
+**Decision:** A Streamlit review app in its own container, bound to localhost. Core: one screen with the issues list (default open and waiting, sorted by pending count) and the issue detail. Actions: "Accept, copy YAML" (disabled if the trial failed, the trial is stale, or the proposal is Tier 2), Dismiss (reason required), Ask Claude. The logic lives in one review function that also works from the terminal. The app never writes `rules.yaml`; rejects only happen through rules. The real approval is the PR merge.
+**Alternatives:** FastAPI + HTML, Retool or Appsmith, an Airflow trigger form.
+
+## D18 · Review and ownership
+**Status:** Accepted · 2026-12-02 · **Type:** Standard
+**Decision:** Every change is reviewed line by line and explained before it's committed. Alfred runs every git step himself: branch, commit, push, pull request and merge.
+
+## D19 · Git workflow
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard (GitHub flow)
+**Decision:** Protected `main`, one branch per story (`type/ID-slug`), Conventional Commits, PR with the CI check, squash merge, delete the branch. Rule changes: one approved proposal per PR.
+
+## D20 · Testing
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** pytest for hashing, the rule registry and every rule type, the gate order, Pydantic validation (including deliberately invalid answers as fixtures), the checks before each call, the trial, the review function and replay. dbt tests on silver and gold. No real API calls in tests.
+
+## D21 · Secrets
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** `.env` is never committed; `.env.example` lists names only. A pre-commit secret scan (gitleaks) runs on every commit. CI never receives the Claude API key. Secrets are never logged. An exposed key is revoked first, then cleaned up.
+
+## D22 · Visibility
+**Status:** Accepted · 2026-12-02 · **Type:** Custom (a company repo would be private)
+**Decision:** The repo is public, as a portfolio piece. No data is ever committed.
+
+## D23 · Name and version
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** "Switchyard v4.1": the v4 principles reconfigured by the design session on 2–3 December 2026. Ideas for a v5 go on the next-steps list.
+
+## D24 · Reporting
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** Power BI in Import mode reads gold through a read-only `switchyard_bi` role. One page with the five headline numbers (D41); a business page is a stretch. The repo holds a `.pbit` template and screenshots; the `.pbix` stays local, because in Import mode it contains the data.
+
+## D25 · Scope and cut order
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** Build a thin slice of the whole loop in one day (Thursday 3 December 2026): ingest, gate, quarantine, replay, issues, AI proposals, trial, review, dbt, two DAGs, CI, Power BI, README.
+**Protected (never cut):** gate, replay, AI proposal, trial.
+**Cut order if late:** (1) Power BI to the cards row, (2) business mart and page, (3) issue extras (automatic re-asks, nearby readings), (4) warn severity to error only, (5) review app to a read-only list with decisions from the terminal, (6) CI to local pytest only.
+**Next steps (not in this build):** Tier 2 sandbox, SQL checks, context checks (stuck, spike), auto-approval of rejects, PR bot, object storage, Spark and Delta or Iceberg, incremental gold, sensor history snapshots, Write-Audit-Publish, full database role split, alerts, dependency scans, archive backfill, "what if rules v1" comparison, prompt caching, Batch API, more sources, cloud deployment.
+
+## D26 · Continuous integration
+**Status:** Accepted · revised 2026-12-03 · **Type:** Standard
+**Decision:** GitHub Actions runs linting, pytest and a `rules.yaml` schema check on every pull request. A check that the rules version went up when the file changed is a stretch. The full Docker stack stays local.
+
+## D27 · First source
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Sensor.Community, v1 filter endpoint (every measurement as sent), Netherlands, climate sensors (temperature, humidity, pressure), pulled every 4 minutes. Indoor sensors are excluded.
+**Why:** Thousands of DIY sensors that nobody cleans: a real, messy, changing source. The v2 files are averaged per sensor and hide the glitches the product exists to catch.
+**To fill in after SY-05:** readings per pull, sensors, sensor types, share failing the draft rules, top 3 reasons.
+
+## D28 · Landing and idempotency
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** One landing file per pull: `data/landing/sensor_community/<date>/<timestamp>_<batch_id>.json`. The batch ID comes from the real pull time, not Airflow's slot time. Retries read the saved file, never the API. Catch-up is off. Each layer has its own idempotent write pattern (D7). Inserts are batched, one transaction per pull. Landing files are kept 30 days.
+**Why:** The live API only serves the last 5 minutes and can't replay the past.
+
+## D29 · Bronze
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** One row per reading: the reading as delivered (JSONB) plus labels `source`, `batch_id`, `source_file`, `ingested_at`, `source_record_id`, `business_key`, `record_hash`. Unique on (`source`, `record_hash`). `ops.ingest_runs` logs every pull: URL, HTTP status, readings received, inserted, changed, and step timings.
+
+## D30 · Record hash
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** SHA-256 of the whole reading as canonical JSON (sorted keys, values as text), minus `hash_exclude_fields` (nested paths allowed). An optional contract setting sorts a list before hashing, used only if the source shuffles list order. Exact copies are dropped; real versions are both kept, and the latest wins in silver; changed versions are counted. Changing the exclude list is logged as a decision.
+**Why:** Works for any source, including sources without IDs or with revised data.
+**Alternatives:** The source's reading ID only; the business key only; no duplicate check in bronze.
+
+## D31 · Silver
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Long grain: one row per value. Key (`source`, `sensor_id`, `reading_ts`, `metric`). Metric names carry units (`temperature_c`, `humidity_pct`, `pressure_hpa`). Columns: value (`NUMERIC`), `bronze_id`, `rules_version`, `applied_rules`, `warnings`, `validated_at`. Writes use `INSERT … ON CONFLICT DO UPDATE`. `silver.sensors` holds sensor type and coordinates rounded to about 1 km. Typing and rounding happen in the gate. The gate's bookmark is the last successful run's `snapshot_bronze_id` in `ops.gate_runs`, moved in the same transaction as the silver writes, with one run at a time.
+**Why:** One bad value never blocks good ones, and one rule covers one metric.
+
+## D32 · Gates and quarantine
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:**
+
+| Gate | Judges | Failures go to |
+|---|---|---|
+| 0 · Pull check | The whole pull | `ops.ingest_runs`, Airflow retry |
+| 1 · Silver gate | Each value | `silver.quarantine` |
+| 2 · dbt tests | Whole tables | Run fails with an alert |
+
+One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`). Columns: source, sensor, time, `raw_value`, `parsed_value`, `reason_codes`, `failed_rules`, `rules_version`, `last_rules_version`, `last_evaluated_at`, `batch_id`, status (`pending`, `rejected`, `replayed`, `superseded`), first and last seen. A new field from the source raises an alert; a missing required field goes to quarantine.
+
+## D33 · Severity
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** `error` sends a value to quarantine. `warn` lets it into silver with the rule's name in `warnings`. Often-firing warnings are candidates for new rules.
+
+## D34 · The AI works per issue
+**Status:** Accepted · 2026-12-03 · **Type:** Custom
+**Decision:** Python groups pending values into issues by source + metric + failed rule + sensor type and builds a profile: count, sensors, pulls, top 10 raw values, min / median / max, share that would pass after ÷10 or ÷100, first and last seen. Claude receives the instructions, the metric description, current rules for that metric, the profile, 15 examples in a fixed order with the other metrics from the same packet, a few clean values, the allowed rule types and the dismissed proposals. Sensors appear as aliases; no coordinates, real sensor IDs or hashes are sent. Claude never changes data, writes tables, runs code, approves anything or sees the database.
+**Why:** Calls follow the number of new problems, not data volume, and the engineer reviews a few tested fixes instead of thousands of labels.
+
+## D35 · Proposals and the trial
+**Status:** Accepted · 2026-12-03 · **Type:** Custom
+**Decision:** `ops.rule_proposals` statuses: `proposed`, `trial_failed`, `approved`, `dismissed`, `deployed`, `superseded`. The trial re-runs the gate in memory on all in-scope bronze with the current rules plus the draft, and compares each value's old and new result: fixed, unchanged, or a clean value changed (must be 0), plus the proposal's test cases. Results and `trial_rules_version` are stored; a stale trial re-runs before approval. A proposal becomes `deployed` when replay runs a rules version that contains its `proposal_id`. A `switchyard trial` command for hand-written rules is a stretch.
+
+## D36 · Ledger
+**Status:** Accepted · 2026-12-03 · **Type:** Custom
+**Decision:** `ops.ai_calls` logs every call and every logged skip (fingerprint, model, prompt and rules version, request, response, outcome, tokens, cost, latency). `ops.decision_log` is append-only, enforced by a trigger. `ops.issues` holds status (`open`, `waiting`, `dismissed`, `resolved`) and the state at the last answer; new pending values reopen a resolved issue. `ops.gate_runs` holds the snapshot bronze ID, rules version, code version and counts. The question fingerprint is a SHA-256 of the exact request, built only from values up to the run's snapshot.
+**Company alternative:** An LLM observability tool (such as Langfuse or LangSmith) and an insert-only audit store.
+
+## D37 · Autonomy, replay and rebuild
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Autonomy level L2: the pipeline proposes and proves changes to itself; a human approves; it applies and replays them. At the start of each data run, if the rules version changed, pending values with `last_rules_version <> current` are replayed: one attempt per value per version. Nothing edits silver by hand. `rebuild-silver` clears silver and re-runs the gate over all of bronze (pause the data DAG first). Rollback = revert the rule in a new version, then rebuild.
+
+## D38 · Cost and AI dependency
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Budget guards and prompt cap as in D16. The AI branch is separate (D8). Calls time out; API errors are logged as `api_error` and retried on the next run. Prompt caching and the Batch API are next steps. The pipeline works fully without the AI.
+**Why per issue, honestly:** Haiku 5.5 is cheap enough that per-value labelling would only cost cents. Per issue is chosen for review load, rate limits and independence from the API, not price.
+
+## D39 · Trusting the AI
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Confidence is shown, never used to route. Quality is measured by acceptance rate, trial pass rate and dismissal reasons, per model and prompt version. Stored requests are re-sent to compare models or prompts. Data goes in its own block, the instructions treat it as data only, and long text values are cut at 50 characters. API structured output plus Pydantic.
+
+## D40 · Privacy, security and honest claims
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Treat sensor locations as possibly personal data: raw coordinates stay only in local bronze, everything downstream is rounded (never called "anonymised"), Claude sees aliases, indoor sensors are excluded, and no data goes into the repo. The data licence is confirmed on Sensor.Community's site before the README credits it. Docker ports bind to `127.0.0.1`. Power BI uses the read-only `switchyard_bi` role. The README has short "Responsible AI" and "Data handling" sections and never claims: deployed, production, Spark, columnar storage, Azure, LangChain, "three agents", anonymised, 100 % availability, unique.
+
+## D41 · Metrics
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Five headline numbers: quarantine backlog over time with rule deployments marked; values handled by learned rules per day; Claude calls vs calls avoided, and calls per 1,000 failing values; median time from issue to deployed rule; proposal acceptance rate next to the trial pass rate. Gold models: `gold.data_health_daily`, `gold.learning_loop_daily` (AI use included), and `gold.climate_hourly` (stretch). dbt source freshness on bronze. Definitions live in dbt docs and `docs/metrics.md`. The data DAG keeps running after the build to collect real history.
