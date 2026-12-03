@@ -374,3 +374,16 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Decision:** The build stops on 3 December after SY-17 (Checkpoint C evidence). Checkpoint D moves to Friday 4 December 2026 at 15:00 (Amsterdam); Block 5 runs on Friday with nothing cut. If D is missed then, cut steps 5–6 apply without debate. Lane B scaffolding runs in a second git worktree, on its own branch, while Lane A is typed in the main folder.
 **Why:** At about 1.3× the time boxes, Block 5 would end near 05:30 and trigger cuts 5–6. A rested Friday block keeps the full scope and avoids tired mistakes. Separate folders mean an editor can never save into the wrong branch.
 **Alternatives:** Keep D at 01:34 and apply cuts 5–6; move D to 05:00 that night.
+
+
+## D57 · The trial
+**Status:** Accepted · 2026-12-04 · **Type:** Custom (supports D35, D54)
+**Decision:**
+- `python -m switchyard.trial` (`make trial`) runs one at a time through an advisory lock. It tries every tier-1 proposal that is `proposed` or `trial_failed` and was never tried or is stale; `--proposal N` tries one now. Tier 2 and NEED_MORE_DATA are never tried.
+- Scope: every value of the proposal's metric in bronze up to the last succeeded gate run's snapshot, all sensor types, through the gate's own `split`, `latest_per_key` and `evaluate`, in memory only. Old = the current rules; new = the current rules plus the draft. Python adds source, metric, severity `error`, the name `<metric>_<type>_p<id>` and `proposal_id` (D54).
+- Per value: `fixed` (the issue's own quarantined values that leave quarantine, split into `fixed_to_rejected`, `fixed_to_clean` and `fixed_to_null`), `other_fixed` (other quarantined values that leave; reported, not a failure), `clean_changed` (a clean or null value whose route or number changes) and `unchanged`. Each test case runs as a raw value through `evaluate` with the draft in; for `clean`, a promised value must match as a number.
+- The status becomes `trial_failed` when clean changed > 0, a test case fails, or fixed is 0; otherwise it stays `proposed`. Stored: `trial_results` (the full rule, counts, failed test cases with what really happened, passed, snapshot bronze id, code version), `trial_rules_version` and `trial_ran_at`.
+- Stale = `trial_rules_version` differs from the current rules version. New bronze alone doesn't make a trial stale. A stale `trial_failed` proposal is tried again.
+**Why:** The trial can't disagree with the gate, because it is the gate's code. Whole-metric scope matches where a merged rule really runs. A rule that fixes nothing isn't worth a review.
+**Known limits:** For `equals` lists of values that are already out of range, clean changed is 0 by construction; the guard matters most for transforms. The trial reads all of a source's bronze into memory, like rebuild.
+**Alternatives:** The issue's sensor type only; D35 as written (fixing nothing passes); stale on new bronze as well; the trial inside the triage run.
