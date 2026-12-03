@@ -267,3 +267,10 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Decision:** Migration `012` creates `switchyard_bi` (login, no password) and its read-only grants on `gold`, including default privileges for future gold tables. `make bi-password` sets the password from `SWITCHYARD_BI_PASSWORD` in `.env`, passed to psql through an environment variable and quoted by psql, never on a command line. No password in any committed file.
 **Why:** Grants stay versioned and reviewed with the schema; the secret stays in `.env` (D21).
 **Alternatives:** Role created outside migrations by a script; roles and passwords managed by infrastructure-as-code with a secrets manager (company practice).
+
+
+## D45 · Business key format in bronze
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** `business_key` is the contract's `records.business_key` fields as text joined with `|`; for Sensor.Community that is `<sensor.id>|<timestamp>` (e.g. `12345|2026-12-03 14:15:26`). A reading with a missing key part is still stored in bronze: the missing part becomes empty text, the pull logs a warning with the count, and the gate quarantines the reading (D32). The pull never fails for it.
+**Why:** Readable in SQL, and `|` appears in neither part. Bronze keeps every reading as delivered, and one bad reading never blocks a pull whose retries read the same file (D28).
+**Alternatives:** A JSON array as the key; separate typed key columns; failing the whole pull on a missing key part.
