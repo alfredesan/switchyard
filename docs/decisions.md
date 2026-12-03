@@ -375,7 +375,6 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Why:** At about 1.3× the time boxes, Block 5 would end near 05:30 and trigger cuts 5–6. A rested Friday block keeps the full scope and avoids tired mistakes. Separate folders mean an editor can never save into the wrong branch.
 **Alternatives:** Keep D at 01:34 and apply cuts 5–6; move D to 05:00 that night.
 
-
 ## D57 · The trial
 **Status:** Accepted · 2026-12-04 · **Type:** Custom (supports D35, D54)
 **Decision:**
