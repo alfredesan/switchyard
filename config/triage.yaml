@@ -1,0 +1,20 @@
+# Triage settings (D13, D16, D54). Changed only through a pull request.
+model: claude-haiku-5-5
+# USD per million tokens, prompts up to 100,000 tokens (Claude API pricing page).
+price_per_mtok:
+  input: "0.10"
+  output: "0.50"
+max_output_tokens: 2000
+timeout_seconds: 60
+first_call:
+  min_values: 5
+  min_pulls: 2
+budget:
+  calls_per_day: 50
+  usd_per_day: "0.50"
+prompt:
+  examples: 15
+  clean_samples: 5
+  value_chars: 50
+  # About 8,000 tokens at 4 characters per token (D16).
+  max_chars: 32000
