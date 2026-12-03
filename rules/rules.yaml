@@ -1,0 +1,27 @@
+# Switchyard rules (D11). Changed only through a pull request, one approved proposal per PR.
+# version only goes up; a revert is a new version. Values are in silver units (after the
+# contract's scale), so pressure is in hPa here.
+version: 1
+
+rules:
+  # v1 starting rules (D46): physical plausibility only, so real issues reach the AI loop.
+  - name: temperature_c_plausible
+    type: range
+    source: sensor_community
+    metric: temperature_c
+    params: {min: -40, max: 60}
+    severity: error
+
+  - name: humidity_pct_physical
+    type: range
+    source: sensor_community
+    metric: humidity_pct
+    params: {min: 0, max: 100}
+    severity: error
+
+  - name: pressure_hpa_plausible
+    type: range
+    source: sensor_community
+    metric: pressure_hpa
+    params: {min: 870, max: 1085}
+    severity: error

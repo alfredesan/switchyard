@@ -274,3 +274,35 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Decision:** `business_key` is the contract's `records.business_key` fields as text joined with `|`; for Sensor.Community that is `<sensor.id>|<timestamp>` (e.g. `12345|2026-12-03 14:15:26`). A reading with a missing key part is still stored in bronze: the missing part becomes empty text, the pull logs a warning with the count, and the gate quarantines the reading (D32). The pull never fails for it.
 **Why:** Readable in SQL, and `|` appears in neither part. Bronze keeps every reading as delivered, and one bad reading never blocks a pull whose retries read the same file (D28).
 **Alternatives:** A JSON array as the key; separate typed key columns; failing the whole pull on a missing key part.
+
+
+## D46 · Starting rules (`rules.yaml` v1)
+**Status:** Accepted · 2026-12-03 · **Type:** Standard (plausibility checks)
+**Decision:** Version 1 holds three `range` rules, all `error`, in silver units: `temperature_c` −40…60, `humidity_pct` 0…100, `pressure_hpa` 870…1085. The pressure bounds sit at the WMO world records: 870 hPa (Typhoon Tip, 1979) and 1083.8 hPa (Agata, 1968, stations below 750 m), rounded up to 1085. No rejects or repairs.
+**Why:** Only impossible values fail, so the real SY-05 problems (stuck pressure 597–709 hPa, −140…−148 °C, humidity 118.99 and −6) reach the AI loop as issues instead of being fixed by hand.
+**Alternatives:** Warn bands now; tighter Dutch bands; hand-written `reject_when` rules for the known error values.
+
+## D47 · Local test dependencies
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** `requirements-dev.txt` also pins `pydantic`, `pyyaml`, `psycopg[binary]` and `requests` at the same versions as `requirements.txt`, installed into the local `.venv`. Tests run on the host with `make test`; CI installs the same file. The install replaced PyYAML 6.0.4 (pulled in earlier by pre-commit) with the pinned 6.0.3; `pip check` found no broken requirements.
+**Why:** The gate and its tests load the real contract and rules files and import `lookup` from `ingest.py`, and pytest isn't in the Airflow image.
+**Alternatives:** pytest inside the container; a rules engine that doesn't import contracts.
+
+## D48 · Same-key twins
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:** Bronze keeps every version (D30). Per silver key, the gate keeps only the value from the highest bronze id in a run and counts the others as `twins_dropped`. The silver upsert overwrites only when the incoming `bronze_id` is at least the stored one. Known limits, both next steps: ingest's `changed` counts only versions that match earlier pulls, not twins inside one pull; an older quarantined twin is not marked `superseded`, and a newer version that fails leaves the older clean value in silver.
+**Why:** "Latest wins" stays deterministic, and one statement never updates the same silver row twice (seen on real data: sensor 72226, two readings for 2026-12-03 15:10:00 in one pull).
+**Alternatives:** Route every twin and de-duplicate only the silver insert; `DISTINCT ON` per reading; count twins in ingest with a window function.
+
+## D49 · Gate details
+**Status:** Accepted · 2026-12-03 · **Type:** Standard
+**Decision:**
+- A value that is null after the contract's null spellings and the repairs, and that fails no check, gets no silver row and no quarantine row. It is counted: `values_checked − clean − warned − quarantined`. A `not_null` rule quarantines nulls for a metric.
+- Cast: the text must fully match a plain number before `Decimal()`. Anything else (`NaN`, `Infinity`, spaces, `1_0`) goes to quarantine as `not_a_number`.
+- The contract's scale is applied right after the cast, so rules are written in silver units (pressure in hPa). `raw_value` keeps the text as delivered.
+- `reason_codes` hold the rule type (`range`) or `not_a_number` / `missing_key`; `failed_rules` hold rule names.
+- One run at a time through a Postgres advisory lock. The snapshot is the highest bronze id at the start of the run; safe because the data DAG runs pull, then gate.
+- `code_version` is the first 12 hex characters of a SHA-256 over `gate.py`, `contracts.py` and `rules/engine.py`.
+- Indoor readings and ignored value types are skipped after bronze. A new value type is logged as an alert with its count and stays in bronze only.
+**Why:** Quarantine holds only problems a rule can fix, numbers stay exact, and silver stays a function of bronze, rules and code.
+**Alternatives:** Quarantine every null; plain `Decimal()` parsing; a "running" row as the lock; a git SHA passed in through an environment variable.

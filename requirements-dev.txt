@@ -2,3 +2,8 @@
 pytest==9.2.0
 ruff==0.17.6
 pre-commit==4.7.0
+# Runtime packages the tests import (D47). Same pins as requirements.txt.
+pydantic==2.13.4
+pyyaml==6.0.3
+psycopg[binary]==3.3.9
+requests==2.34.2
