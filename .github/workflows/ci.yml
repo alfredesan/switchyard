@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dev requirements
+        run: pip install -r requirements-dev.txt
+
+      - name: ruff
+        run: ruff check .
+
+      - name: pytest
+        run: pytest
+
+      - name: rules, contract and triage config validate
+        env:
+          PYTHONPATH: src
+        run: >-
+          python -c "from switchyard.rules.engine import load_rules;
+          from switchyard.contracts import load_contract;
+          from switchyard.ai.config import load_triage_config;
+          rules = load_rules();
+          load_contract('sensor_community_climate');
+          load_triage_config();
+          print(f'rules version {rules.version}')"
