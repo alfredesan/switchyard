@@ -5,7 +5,14 @@ from decimal import Decimal
 import pytest
 
 from switchyard.contracts import load_contract
-from switchyard.gate import Item, evaluate, latest_per_key, split, to_number
+from switchyard.gate import (
+    Item,
+    evaluate,
+    latest_per_key,
+    sensor_rows,
+    split,
+    to_number,
+)
 from switchyard.rules.engine import RuleSet, steps_for
 
 CONTRACT = load_contract("sensor_community_climate")
@@ -45,11 +52,24 @@ def judge(raw, value_type="temperature", sensor_id="42", reading_ts=TS):
 
 
 # Test fixture shaped like one Sensor.Community reading.
-def reading(values, sensor_id=42, indoor=0, timestamp="2026-12-03 15:10:00"):
+def reading(
+    values,
+    sensor_id=42,
+    indoor=0,
+    timestamp="2026-12-03 15:10:00",
+    sensor_type="BME280",
+    latitude=None,
+    longitude=None,
+):
+    location = {"indoor": indoor}
+    if latitude is not None:
+        location["latitude"] = latitude
+    if longitude is not None:
+        location["longitude"] = longitude
     return {
         "timestamp": timestamp,
-        "sensor": {"id": sensor_id, "sensor_type": {"name": "BME280"}},
-        "location": {"indoor": indoor},
+        "sensor": {"id": sensor_id, "sensor_type": {"name": sensor_type}},
+        "location": location,
         "sensordatavalues": [{"value_type": t, "value": v} for t, v in values],
     }
 
@@ -132,3 +152,140 @@ def test_twins_latest_bronze_id_wins():
     by_metric = {i.metric: (i.bronze_id, i.raw) for i in items}
     assert by_metric == {"temperature_c": (11, "4.4"), "humidity_pct": (10, "80")}
     assert stats["twins_dropped"] == 1
+
+
+def make_rule(name, rule_type, metric, **params):
+    return {
+        "name": name,
+        "type": rule_type,
+        "source": "sensor_community",
+        "metric": metric,
+        "params": params,
+        "severity": "error",
+    }
+
+
+def judge_with(rules, raw, value_type):
+    ruleset = RuleSet.model_validate({"version": 1, "rules": rules})
+    spec = CONTRACT.metrics[value_type]
+    item = Item(1, "b1", "42", TS, value_type, spec.name, raw)
+    steps = steps_for(ruleset, "sensor_community", spec.name)
+    return evaluate(item, spec, steps, NULLS)
+
+
+def test_reject_when_routes_to_rejected():
+    rules = [make_rule("t_frozen", "reject_when", "temperature_c", below=-100)]
+    outcome = judge_with(rules, "-145.3", "temperature")
+    assert outcome.route == "rejected"
+    assert outcome.reason_codes == ["reject_when"]
+    assert outcome.failed_rules == ["t_frozen"]
+
+
+def test_rejects_run_before_repairs():
+    rules = [
+        make_rule("t_shift", "linear_transform", "temperature_c", add=150),
+        make_rule("t_frozen", "reject_when", "temperature_c", below=-100),
+        make_rule("t_plausible", "range", "temperature_c", min=-40, max=60),
+    ]
+    outcome = judge_with(rules, "-145.3", "temperature")
+    assert (outcome.route, outcome.failed_rules) == ("rejected", ["t_frozen"])
+    assert outcome.applied_rules == []
+
+
+def test_placeholder_becomes_null_and_not_null_quarantines_it():
+    placeholder = make_rule(
+        "h_placeholder", "placeholder_to_null", "humidity_pct", values=[118.99]
+    )
+    outcome = judge_with([placeholder], "118.99", "humidity")
+    assert (outcome.route, outcome.applied_rules) == ("null", ["h_placeholder"])
+
+    required = make_rule("h_required", "not_null", "humidity_pct")
+    outcome = judge_with([placeholder, required], "118.99", "humidity")
+    assert outcome.route == "quarantine"
+    assert outcome.reason_codes == ["not_null"]
+    assert outcome.failed_rules == ["h_required"]
+    assert outcome.value is None
+
+
+def test_pressure_unit_mix_up_is_fixed_inside_the_band_only():
+    rules = [
+        make_rule(
+            "p_hpa_sent_as_pa",
+            "linear_transform",
+            "pressure_hpa",
+            multiply=100,
+            when_below=100,
+            round_to=2,
+        ),
+        make_rule("p_plausible", "range", "pressure_hpa", min=870, max=1085),
+    ]
+    mixed_up = judge_with(rules, "1037.32995605469", "pressure")
+    assert mixed_up.route == "clean"
+    assert mixed_up.value == Decimal("1037.33")
+    assert mixed_up.applied_rules == ["p_hpa_sent_as_pa"]
+
+    normal = judge_with(rules, "101325", "pressure")
+    assert (normal.route, normal.value) == ("clean", Decimal("1013.25"))
+    assert normal.applied_rules == []
+
+
+def test_value_too_large_to_round_is_left_for_the_checks():
+    rules = [
+        make_rule("t_round", "linear_transform", "temperature_c", round_to=2),
+        make_rule("t_plausible", "range", "temperature_c", min=-40, max=60),
+    ]
+    outcome = judge_with(rules, "1" * 40, "temperature")
+    assert (outcome.route, outcome.reason_codes) == ("quarantine", ["range"])
+    assert outcome.applied_rules == []
+
+
+@pytest.mark.parametrize("raw", ["", "NaN", None])
+def test_null_spelling_with_not_null_quarantines(raw):
+    rules = [make_rule("t_required", "not_null", "temperature_c")]
+    outcome = judge_with(rules, raw, "temperature")
+    assert (outcome.route, outcome.reason_codes) == ("quarantine", ["not_null"])
+
+
+def test_sensor_rows_skip_indoor_missing_id_and_bad_timestamp():
+    rows = [
+        (1, "b1", reading([], sensor_id=7, indoor=1)),
+        (2, "b1", reading([], sensor_id=None)),
+        (3, "b1", reading([], sensor_id=8, timestamp="03-12-2026 15:10")),
+        (4, "b1", reading([], sensor_id=42)),
+    ]
+    assert [row["sensor_id"] for row in sensor_rows(rows, CONTRACT)] == ["42"]
+
+
+def test_sensor_rows_round_coordinates_to_two_decimals():
+    rows = [(1, "b1", reading([], latitude="52.08456", longitude="-4.125"))]
+    (row,) = sensor_rows(rows, CONTRACT)
+    assert row["lat_rounded"] == Decimal("52.08")
+    assert row["lon_rounded"] == Decimal("-4.13")
+    assert row["source"] == "sensor_community"
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [("90.5", "180.01"), ("abc", "NaN"), ("", None), (True, "1e3")],
+)
+def test_sensor_rows_unusable_coordinates_become_null(latitude, longitude):
+    rows = [(1, "b1", reading([], latitude=latitude, longitude=longitude))]
+    (row,) = sensor_rows(rows, CONTRACT)
+    assert (row["lat_rounded"], row["lon_rounded"]) == (None, None)
+
+
+def test_sensor_rows_seen_times_and_newest_reading_wins():
+    def at(time, sensor_type, latitude):
+        ts = f"2026-12-03 {time}:00"
+        return reading([], timestamp=ts, sensor_type=sensor_type, latitude=latitude)
+
+    rows = [
+        (5, "b2", at("15:14", "DHT22", "52.11")),
+        (3, "b1", at("15:10", "BME280", "52.00")),
+        (4, "b1", at("15:14", "SHT31", "52.22")),
+    ]
+    (row,) = sensor_rows(rows, CONTRACT)
+    assert row["first_seen_at"] == datetime(2026, 12, 3, 15, 10, tzinfo=UTC)
+    assert row["last_seen_at"] == datetime(2026, 12, 3, 15, 14, tzinfo=UTC)
+    # same newest time from bronze 4 and 5: the highest bronze id wins
+    assert (row["sensor_type"], row["lat_rounded"]) == ("DHT22", Decimal("52.11"))
