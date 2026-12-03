@@ -9,6 +9,7 @@ Only counts are logged, never coordinates or reading contents.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import logging
 import re
@@ -179,6 +180,18 @@ def latest_per_key(items: list[Item], stats: Counter) -> list[Item]:
     return keyless + list(latest.values())
 
 
+def replay_items(pending: list[tuple], contract: Contract) -> list[Item]:
+    """Pending quarantine rows -> items to judge again, only for their own metric."""
+    readings: dict[int, tuple] = {}
+    wanted: set[tuple] = set()
+    for bronze_id, metric, batch_id, payload in pending:
+        readings[bronze_id] = (bronze_id, batch_id, payload)
+        wanted.add((bronze_id, metric))
+    # throwaway counters: indoor and new-type counts belong to new rows only
+    items = split(list(readings.values()), contract, Counter(), Counter())
+    return [item for item in items if (item.bronze_id, item.metric) in wanted]
+
+
 # --- evaluate one value (pure, no database) ---
 
 
@@ -308,6 +321,37 @@ WHERE source = %s AND id > %s AND id <= %s
 ORDER BY id
 """
 
+PENDING = """
+SELECT q.bronze_id, q.metric, b.batch_id, b.payload
+FROM silver.quarantine q
+JOIN bronze.raw_records b ON b.id = q.bronze_id
+WHERE q.source = %s AND q.status = 'pending' AND q.last_rules_version <> %s
+ORDER BY q.bronze_id, q.metric
+"""
+
+# Replay: a value that now passes is marked replayed; its old reasons stay as history.
+REPLAY_PASSED = """
+UPDATE silver.quarantine SET
+    status             = 'replayed',
+    last_rules_version = %(rules_version)s,
+    last_evaluated_at  = now()
+WHERE bronze_id = %(bronze_id)s AND metric = %(metric)s
+"""
+
+# Replay: a value that still fails gets its new reasons. last_seen_at stays: not seen again.
+REPLAY_FAILED = """
+UPDATE silver.quarantine SET
+    parsed_value       = %(parsed_value)s,
+    reason_codes       = %(reason_codes)s::text[],
+    failed_rules       = %(failed_rules)s::text[],
+    last_rules_version = %(rules_version)s,
+    last_evaluated_at  = now(),
+    status             = %(status)s
+WHERE bronze_id = %(bronze_id)s AND metric = %(metric)s
+"""
+
+EMPTY_SILVER = "TRUNCATE silver.clean_values, silver.quarantine, silver.sensors"
+
 
 UPSERT_SENSORS = """
 INSERT INTO silver.sensors
@@ -372,7 +416,8 @@ UPDATE ops.gate_runs SET
     values_checked     = %(checked)s,
     clean              = %(clean)s,
     warned             = %(warned)s,
-    quarantined        = %(quarantined)s
+    quarantined        = %(quarantined)s,
+    replayed           = %(replayed)s
 WHERE id = %(run_id)s
 """
 
@@ -414,6 +459,7 @@ def _finish(
             "clean": counts["clean"],
             "warned": counts["warned"],
             "quarantined": counts["quarantined"] + counts["rejected"],
+            "replayed": counts["replay_checked"],
         },
     )
 
@@ -454,14 +500,48 @@ def _quarantine_row(
 
 
 
+def plans_for(contract: Contract, ruleset: RuleSet) -> dict[str, dict]:
+    """The rule steps per metric for this source."""
+    return {
+        spec.name: steps_for(ruleset, contract.source, spec.name)
+        for spec in contract.metrics.values()
+    }
+
+
+def route_replay(
+    items: list[Item], contract: Contract, ruleset: RuleSet, counts: Counter
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Judge pending values again. Returns silver rows, passed rows, failed rows."""
+    plans = plans_for(contract, ruleset)
+    null_spellings = set(contract.null_spellings)
+    version = ruleset.version
+    clean_rows: list[dict] = []
+    passed_rows: list[dict] = []
+    failed_rows: list[dict] = []
+    for item in items:
+        spec = contract.metrics[item.value_type]
+        outcome = evaluate(item, spec, plans[item.metric], null_spellings)
+        counts["replay_checked"] += 1
+        if outcome.route in ("clean", "null"):
+            counts["replay_passed"] += 1
+            key = {"bronze_id": item.bronze_id, "metric": item.metric}
+            passed_rows.append({**key, "rules_version": version})
+            if outcome.route == "clean":
+                clean_rows.append(_clean_row(item, outcome, contract, version))
+        else:
+            rejected = outcome.route == "rejected"
+            counts["replay_rejected" if rejected else "replay_still_pending"] += 1
+            failed_rows.append(_quarantine_row(item, outcome, contract, version))
+    return clean_rows, passed_rows, failed_rows
+
+
+
+
 def _route_all(
     items: list[Item], contract: Contract, ruleset: RuleSet, counts: Counter
 ) -> tuple[list[dict], list[dict]]:
     """Evaluate every item. Returns the parameter rows for the two upserts."""
-    plans = {
-        spec.name: steps_for(ruleset, contract.source, spec.name)
-        for spec in contract.metrics.values()
-    }
+    plans = plans_for(contract, ruleset)
     null_spellings = set(contract.null_spellings)
     clean_rows: list[dict] = []
     quarantine_rows: list[dict] = []
@@ -484,31 +564,47 @@ def _route_all(
 
 
 
-def _run(conn: psycopg.Connection, contract: Contract, ruleset: RuleSet) -> GateResult:
+
+def _run(
+    conn: psycopg.Connection, contract: Contract, ruleset: RuleSet, rebuild: bool
+) -> GateResult:
     with conn.transaction():
         started = conn.execute(START_RUN, (ruleset.version, code_version()))
         run_id = started.fetchone()[0]
     try:
         found = conn.execute(BOOKMARK).fetchone()
-        bookmark = found[0] if found else 0
+        bookmark = found[0] if found and not rebuild else 0
         snapshot = conn.execute(SNAPSHOT).fetchone()[0]
         rows = conn.execute(NEW_ROWS, (contract.source, bookmark, snapshot)).fetchall()
+        # replay first (D37): pending values last judged by another rules version
+        pending = []
+        if not rebuild:
+            pending = conn.execute(PENDING, (contract.source, ruleset.version)).fetchall()
 
         counts: Counter = Counter()
         new_types: Counter = Counter()
+        replay = replay_items(pending, contract)
+        replay_clean, passed, failed = route_replay(replay, contract, ruleset, counts)
         sensors = sensor_rows(rows, contract)
         counts["sensors_seen"] = len(sensors)
         items = latest_per_key(split(rows, contract, counts, new_types), counts)
         clean_rows, quarantine_rows = _route_all(items, contract, ruleset, counts)
 
+
+        writes = [
+            (UPSERT_SENSORS, sensors),
+            (UPSERT_CLEAN, replay_clean + clean_rows),
+            (UPSERT_QUARANTINE, quarantine_rows),
+            (REPLAY_PASSED, passed),
+            (REPLAY_FAILED, failed),
+        ]
         with conn.transaction():
             with conn.cursor() as cur:
-                if sensors:
-                    cur.executemany(UPSERT_SENSORS, sensors)
-                if clean_rows:
-                    cur.executemany(UPSERT_CLEAN, clean_rows)
-                if quarantine_rows:
-                    cur.executemany(UPSERT_QUARANTINE, quarantine_rows)
+                if rebuild:
+                    cur.execute(EMPTY_SILVER)
+                for sql, params in writes:
+                    if params:
+                        cur.executemany(sql, params)
             _finish(conn, run_id, "succeeded", snapshot, counts)
     except Exception:
         with conn.transaction():
@@ -520,38 +616,54 @@ def _run(conn: psycopg.Connection, contract: Contract, ruleset: RuleSet) -> Gate
     return GateResult(run_id, bookmark, snapshot, len(rows), counts, new_types)
 
 
-
 def run_gate(
-    conn: psycopg.Connection, contract: Contract, ruleset: RuleSet
+    conn: psycopg.Connection,
+    contract: Contract,
+    ruleset: RuleSet,
+    rebuild: bool = False,
 ) -> GateResult:
-    """One run at a time (D31): a second run while one is active stops with an error."""
+    """One run at a time (D31). rebuild=True empties silver and judges all of bronze (D37)."""
     if not conn.execute(LOCK).fetchone()[0]:
         raise RuntimeError("another gate run is active")
     try:
-        return _run(conn, contract, ruleset)
+        return _run(conn, contract, ruleset, rebuild)
     finally:
         conn.execute(UNLOCK)
+
+
 
 
 # --- the command ---
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the silver gate once.")
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="empty silver and judge all of bronze again (D37)",
+    )
+    args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     contract = load_contract("sensor_community_climate")
     ruleset = load_rules()
     with connect() as conn:
-        result = run_gate(conn, contract, ruleset)
+        result = run_gate(conn, contract, ruleset, rebuild=args.rebuild)
+    mode = "rebuild" if args.rebuild else "normal"
     print(
-        f"run_id:   {result.run_id}  (rules v{ruleset.version}, code {code_version()})"
+        f"run_id:   {result.run_id}  "
+        f"(rules v{ruleset.version}, code {code_version()}, {mode})"
     )
     print(
         f"bronze:   id {result.bookmark} -> {result.snapshot}, {result.rows} rows read"
     )
     for name, count in sorted(result.counts.items()):
         print(f"{name + ':':24}{count}")
+
+
+
 
 
 if __name__ == "__main__":

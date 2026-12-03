@@ -9,6 +9,8 @@ from switchyard.gate import (
     Item,
     evaluate,
     latest_per_key,
+    replay_items,
+    route_replay,
     sensor_rows,
     split,
     to_number,
@@ -289,3 +291,49 @@ def test_sensor_rows_seen_times_and_newest_reading_wins():
     assert row["last_seen_at"] == datetime(2026, 12, 3, 15, 14, tzinfo=UTC)
     # same newest time from bronze 4 and 5: the highest bronze id wins
     assert (row["sensor_type"], row["lat_rounded"]) == ("DHT22", Decimal("52.11"))
+
+
+
+
+
+# --- replay (SY-10) ---
+
+
+def test_replay_items_takes_only_the_pending_metric():
+    payload = reading([("temperature", "-145.3"), ("humidity", "80")])
+    items = replay_items([(7, "temperature_c", "b1", payload)], CONTRACT)
+    assert [(i.bronze_id, i.metric, i.raw) for i in items] == [
+        (7, "temperature_c", "-145.3")
+    ]
+
+
+def test_route_replay_passes_rejects_and_keeps_pending():
+    v2 = RuleSet.model_validate(
+        {
+            "version": 2,
+            "rules": [
+                make_rule("t_frozen", "reject_when", "temperature_c", below=-100),
+                make_rule("t_plausible", "range", "temperature_c", min=-40, max=60),
+                make_rule("h_physical", "range", "humidity_pct", min=0, max=100),
+            ],
+        }
+    )
+    pending = [
+        (1, "temperature_c", "b1", reading([("temperature", "-145.3")])),
+        (2, "humidity_pct", "b1", reading([("humidity", "118.99")])),
+        # quarantined earlier by a stricter rule; passes under v2
+        (3, "temperature_c", "b1", reading([("temperature", "4.2")])),
+    ]
+    counts = Counter()
+    items = replay_items(pending, CONTRACT)
+    clean, passed, failed = route_replay(items, CONTRACT, v2, counts)
+    assert [row["bronze_id"] for row in clean] == [3]
+    assert passed == [{"bronze_id": 3, "metric": "temperature_c", "rules_version": 2}]
+    assert [(r["bronze_id"], r["status"], r["rules_version"]) for r in failed] == [
+        (1, "rejected", 2),
+        (2, "pending", 2),
+    ]
+    assert failed[0]["reason_codes"] == ["reject_when"]
+    assert counts["replay_checked"] == 3
+    assert counts["replay_passed"] == 1
+    assert counts["replay_rejected"] == counts["replay_still_pending"] == 1

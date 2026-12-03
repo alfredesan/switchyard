@@ -19,7 +19,7 @@ psql:
 	docker compose exec switchyard-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 rebuild-silver:
-	@echo "not built yet, SY-10"
+	docker compose exec airflow-scheduler python -m switchyard.gate --rebuild
 
 bi-password:
 	@pw="$$(grep -m1 '^SWITCHYARD_BI_PASSWORD=' .env | cut -d= -f2-)"; \

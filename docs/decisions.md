@@ -319,3 +319,14 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 - The gate upserts `silver.sensors` in its write transaction from every outdoor reading it reads: sensor type and coordinates rounded to 2 decimals from the newest reading (a missing, non-numeric or out-of-range coordinate becomes null); `first_seen_at` / `last_seen_at` are the earliest and latest reading times. Raw coordinates are never logged.
 **Why:** A rule that loads but does nothing is worse than one that fails to load. The band lets one rule fix a unit mix-up from some sensors (sensor 72226 sends hPa) without touching clean values, so the trial can show "clean changed 0". Reading times keep silver a function of bronze, rules and code, so a rebuild gives the same rows.
 **Alternatives:** Severity documented, not checked; transforms on the whole metric only; a per-sensor rule scope (a design change, next steps); `now()` for the seen times.
+
+## D51 · Replay and rebuild
+**Status:** Accepted · 2026-12-03 · **Type:** Standard (supports D37)
+**Decision:**
+- Replay runs inside every gate run, before the new rows, in the same write transaction. It judges again the pending quarantine values whose `last_rules_version` differs from the current rules version, for their own metric only.
+- A value that now passes becomes `replayed` (its old reasons stay as history) and, unless it is null, is upserted into silver. A value that still fails stays `pending` with its new reasons. A rejected value becomes `rejected`. Every value judged again gets the current `last_rules_version`, so it is tried once per rules version. `last_seen_at` is not touched: the source didn't send it again.
+- `ops.gate_runs.replayed` counts the values judged again; the command also prints how many passed, were rejected or still fail.
+- `make rebuild-silver` runs `python -m switchyard.gate --rebuild`: one transaction empties `silver.clean_values`, `silver.quarantine` and `silver.sensors` and judges all of bronze again. If it fails, nothing changes. Quarantine history (`first_seen_at`, `replayed` statuses) starts over. Rebuild reads all of bronze into memory: fine at this size, batching is a next step.
+- Marking proposals `deployed` (D35) is built in SY-16.
+**Why:** One run, one lock, one transaction: replay can't half-apply, and silver stays a function of bronze, rules and code.
+**Alternatives:** A separate replay command and DAG task; an SQL truncate followed by a normal run (a failure in between leaves silver empty); marking `deployed` in SY-10.
