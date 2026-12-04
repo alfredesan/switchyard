@@ -352,6 +352,16 @@ WHERE bronze_id = %(bronze_id)s AND metric = %(metric)s
 
 EMPTY_SILVER = "TRUNCATE silver.clean_values, silver.quarantine, silver.sensors"
 
+# Deploy (D35, D58): an approved proposal whose rule is in the rules this run uses.
+# Only `approved` moves, so a rule merged without Accept in the review app stays visible.
+MARK_DEPLOYED = """
+UPDATE ops.rule_proposals SET
+    status                 = 'deployed',
+    deployed_rules_version = %(rules_version)s,
+    updated_at             = now()
+WHERE id = ANY(%(ids)s) AND status = 'approved'
+"""
+
 
 UPSERT_SENSORS = """
 INSERT INTO silver.sensors
@@ -508,6 +518,12 @@ def plans_for(contract: Contract, ruleset: RuleSet) -> dict[str, dict]:
     }
 
 
+def proposal_ids(ruleset: RuleSet) -> list[int]:
+    """The proposal ids carried by the running rules: Python adds them on Accept (D54)."""
+    ids = (rule.proposal_id for rule in ruleset.rules)
+    return sorted(found for found in ids if found is not None)
+
+
 def route_replay(
     items: list[Item], contract: Contract, ruleset: RuleSet, counts: Counter
 ) -> tuple[list[dict], list[dict], list[dict]]:
@@ -605,6 +621,13 @@ def _run(
                 for sql, params in writes:
                     if params:
                         cur.executemany(sql, params)
+                # Same transaction as the replay: a rule is deployed exactly when the
+                # waiting values have been judged by it.
+                ids = proposal_ids(ruleset)
+                if ids:
+                    marks = {"rules_version": ruleset.version, "ids": ids}
+                    cur.execute(MARK_DEPLOYED, marks)
+                    counts["deployed"] = cur.rowcount
             _finish(conn, run_id, "succeeded", snapshot, counts)
     except Exception:
         with conn.transaction():
