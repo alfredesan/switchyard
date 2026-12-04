@@ -206,6 +206,33 @@ services:
       _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:?set _AIRFLOW_WWW_USER_PASSWORD in .env}
     user: "0:0"
 
+  review-app:
+    build:
+      context: .
+      dockerfile: review_app/Dockerfile
+    image: switchyard-review:dev
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./src:/app/src:ro
+      - ./rules:/app/rules:ro
+      - ./config:/app/config:ro
+      - ./contracts:/app/contracts:ro
+      - ./review_app:/app/review_app:ro
+    environment:
+      PYTHONPATH: /app/src
+      SWITCHYARD_DB_HOST: switchyard-db
+      SWITCHYARD_DB_PORT: '5432'
+      SWITCHYARD_DB_NAME: ${SWITCHYARD_DB_NAME:?set SWITCHYARD_DB_NAME in .env}
+      SWITCHYARD_DB_USER: ${SWITCHYARD_DB_USER:?set SWITCHYARD_DB_USER in .env}
+      SWITCHYARD_DB_PASSWORD: ${SWITCHYARD_DB_PASSWORD:?set SWITCHYARD_DB_PASSWORD in .env}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      USER: ${USER:-engineer}
+    depends_on:
+      switchyard-db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   airflow-db-volume:
   switchyard-db-volume:
