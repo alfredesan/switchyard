@@ -1,7 +1,7 @@
 # Switchyard rules (D11). Changed only through a pull request, one approved proposal per PR.
 # version only goes up; a revert is a new version. Values are in silver units (after the
 # contract's scale), so pressure is in hPa here.
-version: 2
+version: 3
 
 rules:
   # v1 starting rules (D46): physical plausibility only, so real issues reach the AI loop.
@@ -33,3 +33,12 @@ rules:
     metric: temperature_c
     params: {below: -100}
     severity: error
+
+  # v3: proposal 2 (issue 2), trial fixed 56 / 56, clean changed 0, other fixed 5, tests 3/3 passed
+  - name: humidity_pct_reject_when_p2
+    type: reject_when
+    source: sensor_community
+    metric: humidity_pct
+    params: {equals: ['118.99', '-6.00']}
+    severity: error
+    proposal_id: 2
