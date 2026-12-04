@@ -386,3 +386,15 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Why:** The trial can't disagree with the gate, because it is the gate's code. Whole-metric scope matches where a merged rule really runs. A rule that fixes nothing isn't worth a review.
 **Known limits:** For `equals` lists of values that are already out of range, clean changed is 0 by construction; the guard matters most for transforms. The trial reads all of a source's bronze into memory, like rebuild.
 **Alternatives:** The issue's sensor type only; D35 as written (fixing nothing passes); stale on new bronze as well; the trial inside the triage run.
+
+## D58 · Review function and deploy
+**Status:** Accepted · 2026-12-04 · **Type:** Custom (supports D17, D35, D51)
+**Decision:**
+- `src/switchyard/review.py` holds the review logic that the Streamlit page and the terminal share: `python -m switchyard.review list | show ISSUE | accept PROPOSAL | dismiss PROPOSAL --reason TEXT | ask ISSUE` (`make review ARGS="…"`).
+- Accept works only for a tier-1 proposal that is `proposed` with a fresh, passed trial. It sets `approved`, logs `accept` in `ops.decision_log` with the rule and its YAML, and prints the YAML built from `trial_results.rule` (the exact tested rule; empty params left out). The issue stays `waiting`. It never writes `rules.yaml`.
+- Dismiss needs a reason and works on rule proposals that are `proposed`, `trial_failed` or `approved`. It logs `dismiss` with the reason. When no rule proposal of the issue is `proposed` or `approved` any more, an `open` or `waiting` issue becomes `dismissed`. This settles the trial-failed case too: the reviewer dismisses a failed draft with a reason.
+- Ask Claude runs one manual triage call (D55) with all its skip checks.
+- Every gate run marks the `approved` proposals whose `proposal_id` is in the running rules as `deployed`, with `deployed_rules_version`, in the same transaction as replay. No other status becomes `deployed`.
+- Accept and dismiss lock the proposal and issue rows (`FOR UPDATE`), so two clicks can't both act.
+**Why:** One function for page and terminal keeps the review rules in one tested place. Only approved → deployed keeps a skipped review visible. Dismissing every open draft ends the wait; triage asks again only when the data or the rules change (D16).
+**Alternatives:** Accept also supersedes the issue's other proposals; any proposal found in `rules.yaml` becomes deployed; dismiss returns the issue to `open`, or leaves it `waiting`.
