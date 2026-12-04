@@ -1,4 +1,4 @@
-.PHONY: up down migrate test lint psql rebuild-silver issues triage trial review bi-password
+.PHONY: up down migrate test lint psql rebuild-silver issues triage trial review review-app bi-password
 
 up:
 	docker compose up -d --build
@@ -32,6 +32,9 @@ trial:
 
 review:
 	docker compose exec -e USER=$(USER) airflow-scheduler python -m switchyard.review $(ARGS)
+
+review-app:
+	docker compose up -d --build review-app
 
 bi-password:
 	@pw="$$(grep -m1 '^SWITCHYARD_BI_PASSWORD=' .env | cut -d= -f2-)"; \

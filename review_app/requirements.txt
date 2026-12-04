@@ -1,0 +1,8 @@
+# Runtime dependencies for the review page image (see review_app/Dockerfile).
+# Shared pins match requirements.txt. No dbt.
+streamlit==1.68.0
+psycopg[binary]==3.3.9
+pyyaml==6.0.3
+requests==2.34.2
+pydantic==2.13.4
+anthropic==2.16.0
