@@ -20,7 +20,12 @@ from psycopg.types.json import Jsonb
 
 from switchyard.contracts import Contract, load_contract
 from switchyard.db import connect
-from switchyard.extractors.sensor_community import landing_root, pull, read_landing
+from switchyard.extractors.sensor_community import (
+    PullError,
+    landing_root,
+    pull,
+    read_landing,
+)
 from switchyard.hashing import record_hash
 
 log = logging.getLogger(__name__)
@@ -159,6 +164,22 @@ def _log_run(
     conn.execute(UPSERT_RUN, values)
 
 
+def log_failed_pull(conn: psycopg.Connection, contract: Contract, exc: PullError) -> None:
+    """Log a pull that never reached a landing file as a failed ops.ingest_runs row."""
+    run = {
+        "batch_id": exc.batch_id,
+        "source": contract.source,
+        "url": exc.url,
+        "http_status": exc.http_status,
+        "landing_file": None,
+    }
+    first_line = (str(exc).splitlines() or [""])[0]
+    error = f"PullError: {first_line[:300]}"
+    with conn.transaction():
+        _log_run(conn, run, {}, "failed", None, error=error)
+    log.warning("%s: pull failed, logged as failed", exc.batch_id)
+
+
 def ingest(
     conn: psycopg.Connection,
     contract: Contract,
@@ -239,7 +260,11 @@ def main() -> None:
         if len(sys.argv) > 1:
             result = ingest(conn, contract, Path(sys.argv[1]))
         else:
-            pulled = pull(contract)
+            try:
+                pulled = pull(contract)
+            except PullError as exc:
+                log_failed_pull(conn, contract, exc)
+                raise
             result = ingest(
                 conn,
                 contract,

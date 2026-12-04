@@ -411,3 +411,13 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 **Why:** Standard dbt layering, testable staging, and five D41 numbers from two tables that Power BI reads through the read-only role.
 **Known limits:** `rebuild-silver` restarts quarantine times, so backlog history restarts too. Deploy time is the proposal's `updated_at` (D58). A trial re-run overwrites the earlier one, so each proposal counts once, on its latest trial day.
 **Alternatives:** Ephemeral staging (no database objects, keeps four schemas); Amsterdam days; incremental gold with a backlog snapshot per run (next steps).
+
+## D60 · The two DAGs and failed pulls
+**Status:** Accepted · 2026-12-04 · **Type:** Standard (supports D8, D38, D57)
+**Decision:**
+- `switchyard_data`, every 4 minutes: `pull_and_ingest` → `gate` → `dbt_build`. `switchyard_triage`, every 15 minutes: `refresh_issues` → `triage` → `trial`. Both: catch-up off, one run at a time, paused at creation, start date 4 December 2026 (UTC).
+- This adds the trial to D8's triage DAG, so a new draft is tried within the same run and is ready for review without a manual `make trial`.
+- Each task is a `BashOperator` running the same command as the Makefile, so a step runs the same way by hand and on a schedule. Retries 0: the next scheduled run is the retry. Every task has an execution timeout, and each DAG a run timeout, so a hung step can't block the next runs forever.
+- A pull that fails (network, HTTP status, unreadable body) is logged in `ops.ingest_runs` as `failed` with its batch id, URL, HTTP status and error, then the task fails, so the gate and dbt skip that run.
+**Why:** The data path never waits for the AI (principle 9). Failed pulls become visible in gold (`pulls_failed`) instead of only in Airflow logs.
+**Alternatives:** D8 exactly (trial stays manual); triage triggered by an Airflow asset when the gate finishes (next steps); `@task` Python functions instead of the CLIs; retries with a delay.
