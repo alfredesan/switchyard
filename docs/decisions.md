@@ -398,3 +398,16 @@ One `silver.quarantine` table with a `gate` column. Key (`bronze_id`, `metric`).
 - Accept and dismiss lock the proposal and issue rows (`FOR UPDATE`), so two clicks can't both act.
 **Why:** One function for page and terminal keeps the review rules in one tested place. Only approved → deployed keeps a skipped review visible. Dismissing every open draft ends the wait; triage asks again only when the data or the rules change (D16).
 **Alternatives:** Accept also supersedes the issue's other proposals; any proposal found in `rules.yaml` becomes deployed; dismiss returns the issue to `open`, or leaves it `waiting`.
+
+## D59 · dbt project and gold models
+**Status:** Accepted · 2026-12-04 · **Type:** Standard (supports D7, D24, D41)
+**Decision:**
+- dbt lives in `dbt/` and runs inside the Airflow image (`/opt/dbt-venv`): `make dbt-build`, `make dbt-freshness`. `profiles.yml` is committed and reads the `SWITCHYARD_DB_*` variables, so no secret is in a file. dbt connects as the user that ran migration 012, so new gold tables are readable by `switchyard_bi`. No dbt packages.
+- Staging is one view per silver and ops table in a fifth schema, `staging` (amends D7's four). `switchyard_bi` has no grant there. Gold views would have let `switchyard_bi` read silver and ops through them.
+- Gold, rebuilt in full every run: `gold.data_health_daily` (pulls, gate counts, backlog, deployments) and `gold.learning_loop_daily` (learned-rule values, AI calls and skips, proposals, trials, decisions, time to deploy). One row per UTC day, matching the AI budget day (D55).
+- The backlog is rebuilt from quarantine times: a value waits from `first_seen_at` until `last_evaluated_at` once it is `replayed`, `rejected` or `superseded`.
+- A learned rule is the tested rule (`trial_results.rule.name`) of a proposal with a `deployed_rules_version`, so the name is joined, not guessed, and a later `superseded` status doesn't hide it.
+- Source freshness on `bronze.raw_records.ingested_at`: warn after 15 minutes (about 3 missed pulls), error after 60.
+**Why:** Standard dbt layering, testable staging, and five D41 numbers from two tables that Power BI reads through the read-only role.
+**Known limits:** `rebuild-silver` restarts quarantine times, so backlog history restarts too. Deploy time is the proposal's `updated_at` (D58). A trial re-run overwrites the earlier one, so each proposal counts once, on its latest trial day.
+**Alternatives:** Ephemeral staging (no database objects, keeps four schemas); Amsterdam days; incremental gold with a backlog snapshot per run (next steps).

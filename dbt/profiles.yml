@@ -1,0 +1,12 @@
+switchyard:
+  target: local
+  outputs:
+    local:
+      type: postgres
+      host: "{{ env_var('SWITCHYARD_DB_HOST') }}"
+      port: "{{ env_var('SWITCHYARD_DB_PORT') | as_number }}"
+      user: "{{ env_var('SWITCHYARD_DB_USER') }}"
+      password: "{{ env_var('SWITCHYARD_DB_PASSWORD') }}"
+      dbname: "{{ env_var('SWITCHYARD_DB_NAME') }}"
+      schema: gold
+      threads: 4

@@ -1,4 +1,4 @@
-.PHONY: up down migrate test lint psql rebuild-silver issues triage trial review review-app bi-password
+.PHONY: up down migrate test lint psql rebuild-silver issues triage trial review review-app bi-password dbt-build dbt-freshness
 
 up:
 	docker compose up -d --build
@@ -43,3 +43,9 @@ bi-password:
 	| SWITCHYARD_BI_PASSWORD="$$pw" docker compose exec -T -e SWITCHYARD_BI_PASSWORD switchyard-db \
 	  sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 	@echo "switchyard_bi password set"
+
+dbt-build:
+	docker compose exec airflow-scheduler dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt
+
+dbt-freshness:
+	docker compose exec airflow-scheduler dbt source freshness --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt

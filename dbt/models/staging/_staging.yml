@@ -1,0 +1,292 @@
+version: 2
+
+models:
+  - name: stg_silver__clean_values
+    description: One row per validated value from silver.clean_values.
+    columns:
+      - name: source
+        description: Data source the reading came from.
+      - name: sensor_id
+        description: Sensor that produced the reading.
+      - name: reading_ts
+        description: Time of the reading.
+      - name: metric
+        description: Measured quantity.
+      - name: value
+        description: Validated value.
+      - name: bronze_id
+        description: Bronze row the value was parsed from.
+      - name: rules_version
+        description: Rules version that validated the value.
+      - name: applied_rules
+        description: Names of the rules that changed or confirmed the value.
+      - name: warnings
+        description: Warning codes raised for the value.
+      - name: validated_at
+        description: When the value was last validated.
+
+  - name: stg_silver__quarantine
+    description: One row per failed value (bronze row and metric) from silver.quarantine.
+    columns:
+      - name: bronze_id
+        description: Bronze row the value was parsed from.
+      - name: metric
+        description: Measured quantity.
+      - name: source
+        description: Data source the reading came from.
+      - name: sensor_id
+        description: Sensor that produced the reading, when known.
+      - name: reading_ts
+        description: Time of the reading, when known.
+      - name: raw_value
+        description: Value as delivered.
+      - name: parsed_value
+        description: Value after parsing, when it parsed.
+      - name: reason_codes
+        description: Reason codes for the failure.
+      - name: failed_rules
+        description: Names of the rules the value failed.
+      - name: rules_version
+        description: Rules version that first quarantined the value.
+      - name: last_rules_version
+        description: Rules version that last evaluated the value.
+      - name: last_evaluated_at
+        description: When the value was last evaluated.
+      - name: status
+        description: pending, rejected, replayed or superseded.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pending', 'rejected', 'replayed', 'superseded']
+      - name: first_seen_at
+        description: When the value was first quarantined.
+      - name: last_seen_at
+        description: When the value was last seen failing.
+      - name: left_pending_at
+        description: When the value stopped waiting (last_evaluated_at once replayed, rejected or superseded); null while pending.
+
+  - name: stg_ops__ingest_runs
+    description: One row per pull from ops.ingest_runs.
+    columns:
+      - name: ingest_run_id
+        description: Pull id.
+        data_tests:
+          - unique
+          - not_null
+      - name: batch_id
+        description: Batch id of the pull.
+      - name: source
+        description: Data source pulled.
+      - name: http_status
+        description: HTTP status of the pull.
+      - name: started_at
+        description: When the pull started.
+      - name: finished_at
+        description: When the pull finished.
+      - name: readings_received
+        description: Readings received in the pull.
+      - name: inserted
+        description: Readings inserted into bronze.
+      - name: changed
+        description: Readings that changed since an earlier delivery.
+      - name: status
+        description: succeeded or failed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['succeeded', 'failed']
+
+  - name: stg_ops__gate_runs
+    description: One row per silver gate run from ops.gate_runs.
+    columns:
+      - name: gate_run_id
+        description: Gate run id.
+        data_tests:
+          - unique
+          - not_null
+      - name: started_at
+        description: When the run started.
+      - name: finished_at
+        description: When the run finished.
+      - name: status
+        description: running, succeeded or failed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['running', 'succeeded', 'failed']
+      - name: snapshot_bronze_id
+        description: Highest bronze id the run read.
+      - name: rules_version
+        description: Rules version the run used.
+      - name: code_version
+        description: Code version the run used.
+      - name: values_checked
+        description: Values checked in the run.
+      - name: clean
+        description: Values that passed without warnings.
+      - name: warned
+        description: Values that passed with warnings.
+      - name: quarantined
+        description: Values sent to quarantine.
+      - name: replayed
+        description: Quarantined values replayed in the run.
+
+  - name: stg_ops__ai_calls
+    description: One row per AI call or logged skip from ops.ai_calls, without request and response.
+    columns:
+      - name: ai_call_id
+        description: Call id.
+        data_tests:
+          - unique
+          - not_null
+      - name: issue_id
+        description: Issue the call was about.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_ops__issues')
+                field: issue_id
+      - name: created_at
+        description: When the call or skip was logged.
+      - name: trigger
+        description: auto, manual or rules_change.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['auto', 'manual', 'rules_change']
+      - name: outcome
+        description: answered, invalid_answer, api_error or skipped.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['answered', 'invalid_answer', 'api_error', 'skipped']
+      - name: skip_reason
+        description: Why the call was skipped; null unless outcome is skipped.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['proposal_open', 'dismissed_unchanged', 'same_fingerprint', 'budget']
+      - name: model
+        description: Model called.
+      - name: prompt_version
+        description: Prompt version used.
+      - name: rules_version
+        description: Rules version at the time of the call.
+      - name: input_tokens
+        description: Input tokens billed.
+      - name: output_tokens
+        description: Output tokens billed.
+      - name: cost_usd
+        description: Cost of the call in USD.
+      - name: latency_ms
+        description: Call latency in milliseconds.
+      - name: is_call
+        description: True when a call was made (outcome is not skipped).
+
+  - name: stg_ops__issues
+    description: One row per issue from ops.issues, without the profile.
+    columns:
+      - name: issue_id
+        description: Issue id.
+        data_tests:
+          - unique
+          - not_null
+      - name: source
+        description: Data source of the grouped values.
+      - name: metric
+        description: Metric of the grouped values.
+      - name: failed_rule
+        description: Rule the grouped values failed.
+      - name: sensor_type
+        description: Sensor type of the grouped values.
+      - name: status
+        description: open, waiting, dismissed or resolved.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['open', 'waiting', 'dismissed', 'resolved']
+      - name: pending_count
+        description: Pending quarantine values in the issue.
+      - name: first_seen_at
+        description: First time a value of the issue was seen.
+      - name: last_seen_at
+        description: Last time a value of the issue was seen.
+      - name: last_answered_at
+        description: When the AI last answered about the issue.
+      - name: created_at
+        description: When the issue was created.
+      - name: updated_at
+        description: When the issue last changed.
+
+  - name: stg_ops__rule_proposals
+    description: One row per rule proposal from ops.rule_proposals, with trial outcome and deploy time.
+    columns:
+      - name: proposal_id
+        description: Proposal id.
+        data_tests:
+          - unique
+          - not_null
+      - name: issue_id
+        description: Issue the proposal answers.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_ops__issues')
+                field: issue_id
+      - name: ai_call_id
+        description: AI call that produced the proposal.
+      - name: position
+        description: Position of the proposal in the answer (1 to 3).
+      - name: verdict
+        description: TRANSFORM_RULE, THRESHOLD_ADJUST, REJECT_RULE or NEED_MORE_DATA.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['TRANSFORM_RULE', 'THRESHOLD_ADJUST', 'REJECT_RULE', 'NEED_MORE_DATA']
+      - name: proposal_type
+        description: tier1_config or tier2_new_primitive; null for NEED_MORE_DATA.
+      - name: status
+        description: proposed, trial_failed, approved, dismissed, deployed or superseded.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['proposed', 'trial_failed', 'approved', 'dismissed', 'deployed', 'superseded']
+      - name: trial_passed
+        description: True when the latest trial passed; null when no trial ran.
+      - name: tested_rule_name
+        description: Name of the rule the latest trial tested.
+      - name: trial_rules_version
+        description: Rules version the latest trial ran against.
+      - name: trial_ran_at
+        description: When the latest trial ran.
+      - name: deployed_rules_version
+        description: Rules version that deployed the proposal.
+      - name: created_at
+        description: When the proposal was created.
+      - name: updated_at
+        description: When the proposal last changed.
+      - name: deployed_at
+        description: updated_at when the proposal has a deployed_rules_version, else null.
+
+  - name: stg_ops__decision_log
+    description: One row per human decision from ops.decision_log, without details.
+    columns:
+      - name: decision_id
+        description: Decision id.
+        data_tests:
+          - unique
+          - not_null
+      - name: decided_at
+        description: When the decision was made.
+      - name: actor
+        description: Who decided.
+      - name: action
+        description: What was decided, such as accept, dismiss or a manual ask.
+      - name: issue_id
+        description: Issue the decision is about.
+      - name: proposal_id
+        description: Proposal the decision is about.
+      - name: rules_version
+        description: Rules version at the time of the decision.
+      - name: reason
+        description: Reason given.
