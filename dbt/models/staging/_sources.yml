@@ -1,0 +1,40 @@
+version: 2
+
+sources:
+  - name: bronze
+    schema: bronze
+    description: Readings as delivered, one row per reading.
+    tables:
+      - name: raw_records
+        description: One row per reading, as delivered. Insert only.
+        config:
+          loaded_at_field: ingested_at
+          freshness:
+            warn_after: {count: 15, period: minute}
+            error_after: {count: 60, period: minute}
+
+  - name: silver
+    schema: silver
+    description: Validated values and failed values.
+    tables:
+      - name: clean_values
+        description: One row per validated value.
+      - name: quarantine
+        description: Failed values, unchanged, with reasons.
+
+  - name: ops
+    schema: ops
+    description: Run logs, issues, AI calls, proposals and decisions.
+    tables:
+      - name: ingest_runs
+        description: One row per pull.
+      - name: gate_runs
+        description: One row per silver gate run.
+      - name: ai_calls
+        description: Every AI call and every logged skip, per issue.
+      - name: issues
+        description: Pending quarantine values grouped by source, metric, failed rule and sensor type.
+      - name: rule_proposals
+        description: Up to 3 proposals per AI answer, with trial results.
+      - name: decision_log
+        description: Every human decision. Append-only.

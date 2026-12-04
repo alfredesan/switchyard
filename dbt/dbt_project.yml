@@ -1,0 +1,21 @@
+name: switchyard
+version: "1.0.0"
+config-version: 2
+profile: switchyard
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+target-path: target
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  switchyard:
+    staging:
+      +schema: staging
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: table

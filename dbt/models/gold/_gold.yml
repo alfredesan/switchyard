@@ -1,0 +1,117 @@
+version: 2
+
+models:
+  - name: data_health_daily
+    description: >
+      One row per UTC day, from the first pull, gate run or quarantined value up to today.
+      Pulls, gate counts, quarantine backlog and rule deployments. Counts are 0 on days with no activity.
+    columns:
+      - name: day
+        description: UTC day.
+        data_tests:
+          - unique
+          - not_null
+      - name: pulls
+        description: Pulls started that day (ops.ingest_runs).
+      - name: pulls_failed
+        description: Pulls started that day with status failed.
+      - name: readings_received
+        description: Readings received by pulls started that day.
+      - name: readings_inserted
+        description: Readings inserted into bronze by pulls started that day.
+      - name: gate_runs
+        description: Succeeded gate runs started that day.
+      - name: values_checked
+        description: Values checked by succeeded gate runs started that day.
+      - name: values_clean
+        description: Values that passed without warnings in succeeded gate runs started that day.
+      - name: values_warned
+        description: Values that passed with warnings in succeeded gate runs started that day.
+      - name: values_quarantined
+        description: Values quarantined by succeeded gate runs started that day.
+      - name: values_replayed
+        description: Quarantined values replayed by succeeded gate runs started that day.
+      - name: new_quarantined
+        description: Quarantine rows first seen that day.
+      - name: backlog_at_day_end
+        description: >
+          D41 metric 1 (backlog, read with rules_deployed). Quarantine rows first seen before the
+          start of the next UTC day that had not left pending by then (left_pending_at null or
+          at or after the start of the next day).
+        data_tests:
+          - not_null
+      - name: rules_deployed
+        description: >
+          D41 metric 1 (deployments marked on the backlog). Proposals whose deployed_at falls that day.
+      - name: rules_version
+        description: Highest rules version of that day's succeeded gate runs; null when none ran.
+
+  - name: learning_loop_daily
+    description: >
+      One row per UTC day, from the first AI call, issue or quarantined value up to today.
+      Values handled by learned rules, AI calls and skips, proposals, trials, decisions and time to deploy.
+    columns:
+      - name: day
+        description: UTC day.
+        data_tests:
+          - unique
+          - not_null
+      - name: values_handled_by_learned_rules
+        description: >
+          D41 metric 2. Learned rules are the tested rule names of proposals with a
+          deployed_rules_version. Clean values whose applied_rules include a learned rule, by
+          validated_at day, plus rejected quarantine rows whose failed_rules include a learned
+          rule, by left_pending_at day.
+      - name: ai_calls
+        description: D41 metric 3. AI calls made (outcome not skipped), by created_at day.
+      - name: ai_answered
+        description: Calls with outcome answered.
+      - name: ai_invalid_answers
+        description: Calls with outcome invalid_answer.
+      - name: ai_api_errors
+        description: Calls with outcome api_error.
+      - name: ai_calls_avoided
+        description: D41 metric 3. Logged skips (outcome skipped), by created_at day.
+      - name: avoided_proposal_open
+        description: Skips because a rule proposal was already open.
+      - name: avoided_dismissed_unchanged
+        description: Skips because the issue was dismissed and has not changed.
+      - name: avoided_same_fingerprint
+        description: Skips because the same question was already asked.
+      - name: avoided_budget
+        description: Skips because the daily budget was used up.
+      - name: ai_cost_usd
+        description: Total cost of that day's AI calls in USD.
+      - name: ai_input_tokens
+        description: Total input tokens of that day's AI calls.
+      - name: ai_output_tokens
+        description: Total output tokens of that day's AI calls.
+      - name: new_failing_values
+        description: Quarantine rows first seen that day.
+      - name: ai_calls_per_1000_failing_values
+        description: >
+          D41 metric 3. round(1000 × ai_calls / new_failing_values, 2); null when new_failing_values is 0.
+      - name: rule_proposals
+        description: Proposals created that day with a verdict other than NEED_MORE_DATA.
+      - name: need_more_data_answers
+        description: Proposals created that day with verdict NEED_MORE_DATA.
+      - name: trials
+        description: Proposals whose latest trial ran that day.
+      - name: trials_passed
+        description: Proposals whose latest trial ran that day and passed.
+      - name: trial_pass_rate
+        description: >
+          D41 metric 5 (shown next to acceptance_rate). round(trials_passed / trials, 3); null when trials is 0.
+      - name: accepts
+        description: Decision log rows with action accept that day.
+      - name: dismisses
+        description: Decision log rows with action dismiss that day.
+      - name: acceptance_rate
+        description: >
+          D41 metric 5. round(accepts / (accepts + dismisses), 3); null when both are 0.
+      - name: rules_deployed
+        description: Proposals whose deployed_at falls that day.
+      - name: median_hours_issue_to_deploy
+        description: >
+          D41 metric 4. Median hours from the issue's created_at to the proposal's deployed_at,
+          over proposals deployed that day, rounded to 2 decimals; null when none.
