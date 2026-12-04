@@ -34,11 +34,17 @@ class PullError(RuntimeError):
     """A pull that failed. Carries the URL and HTTP status for ops.ingest_runs."""
 
     def __init__(
-        self, message: str, *, url: str, http_status: int | None = None
+        self,
+        message: str,
+        *,
+        url: str,
+        http_status: int | None = None,
+        batch_id: str | None = None,
     ) -> None:
         super().__init__(message)
         self.url = url
         self.http_status = http_status
+        self.batch_id = batch_id
 
 
 @dataclass(frozen=True)
@@ -129,20 +135,26 @@ def pull(contract: Contract) -> PullResult:
             timeout=contract.request.timeout_seconds,
         )
     except requests.RequestException as exc:
-        raise PullError(f"request failed: {exc}", url=url) from exc
+        raise PullError(
+            f"request failed: {exc}", url=url, batch_id=batch_id
+        ) from exc
     timings["http_get_ms"] = _ms_since(step)
 
     status = response.status_code
     log.info("HTTP %s from %s", status, url)
     if not 200 <= status < 300:
-        raise PullError(f"HTTP {status}", url=url, http_status=status)
+        raise PullError(
+            f"HTTP {status}", url=url, http_status=status, batch_id=batch_id
+        )
     body = response.content
 
     step = time.perf_counter()
     try:
         readings = parse_readings(body)
     except (ValueError, TypeError) as exc:
-        raise PullError(str(exc), url=url, http_status=status) from exc
+        raise PullError(
+            str(exc), url=url, http_status=status, batch_id=batch_id
+        ) from exc
     timings["parse_ms"] = _ms_since(step)
 
     step = time.perf_counter()

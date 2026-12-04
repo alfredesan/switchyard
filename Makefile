@@ -1,4 +1,4 @@
-.PHONY: up down migrate test lint psql rebuild-silver issues triage trial review review-app bi-password dbt-build dbt-freshness
+.PHONY: up down migrate test lint psql ingest gate rebuild-silver issues triage trial review review-app bi-password dbt-build dbt-freshness
 
 up:
 	docker compose up -d --build
@@ -17,6 +17,12 @@ lint:
 
 psql:
 	docker compose exec switchyard-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+ingest:
+	docker compose exec airflow-scheduler python -m switchyard.ingest
+
+gate:
+	docker compose exec airflow-scheduler python -m switchyard.gate
 
 rebuild-silver:
 	docker compose exec airflow-scheduler python -m switchyard.gate --rebuild
